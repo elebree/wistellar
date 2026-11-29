@@ -30,10 +30,8 @@ async function visitWithFilter(page: Page, filter: string) {
 }
 
 const urlParam = (page: Page, name: string) => new URL(page.url()).searchParams.get(name);
-const lastTileParam = (api: StubApi, name: string) => {
-  const tile = api.tiles.at(-1);
-  return tile ? new URL(tile.url()).searchParams.get(name) : undefined;
-};
+/** The `type` of each tile request so far, in order. */
+const tileTypes = (api: StubApi) => api.tiles.map((tile) => new URL(tile.url()).searchParams.get("type"));
 
 async function expectPressed(page: Page, pressed: string[]) {
   for (const label of labels) {
@@ -76,7 +74,7 @@ test.describe("network type toggles", () => {
     await expectPressed(page, labels);
   });
 
-  test("switch a type off and on again in the filter, the link and the tiles", async ({ page, api }) => {
+  test("switch a type off and on again in the filter and the link", async ({ page }) => {
     await visitMap(page, { token: stubToken() });
     await openFilters(page);
     await expect(filterBox(page)).toHaveValue(defaultFilter);
@@ -87,26 +85,48 @@ test.describe("network type toggles", () => {
     await expect(filterBox(page)).toHaveValue("type=W|B|G|C|D|L|N&ssid=_%&time[gt]=1d");
     await expectPressed(page, labels.filter((label) => label !== "BLE"));
     await expect.poll(() => urlParam(page, "type")).toBe("W|B|G|C|D|L|N");
-    await expect.poll(() => lastTileParam(api, "type")).toBe("W|B|G|C|D|L|N");
 
     await toggle(page, "BLE").click();
 
     await expect(filterBox(page)).toHaveValue(defaultFilter);
     await expectPressed(page, labels);
     await expect.poll(() => urlParam(page, "type")).toBe("W|B|E|G|C|D|L|N");
-    await expect.poll(() => lastTileParam(api, "type")).toBe("W|B|E|G|C|D|L|N");
   });
 
-  test("hide the networks of a type that is switched off", async ({ page }) => {
-    await visitMap(page, { token: stubToken() });
+  test("hide and show the networks of types the tiles hold without asking for new ones", async ({ page, api }) => {
+    await visitMap(page, { token: stubToken(), filter: "type=W|B|E&ssid=_%" });
     await waitForNetworkAtCenter(page);
     await openFilters(page);
 
+    // Off one after another, and on again a type the tiles still hold.
     await toggle(page, "WiFi").click();
     await waitForNoNetworkAtCenter(page);
-
+    await toggle(page, "BT").click();
     await toggle(page, "WiFi").click();
     await waitForNetworkAtCenter(page);
+    await expect.poll(() => urlParam(page, "type")).toBe("W|E");
+
+    // GSM isn't in them. Asked for once its tiles are, the steps before would have been asked for too.
+    await toggle(page, "GSM").click();
+    await expect.poll(() => tileTypes(api)).toContain("W|E|G");
+    expect(tileTypes(api).filter((types) => ["B|E", "E", "W|E"].includes(types!))).toEqual([]);
+  });
+
+  test("ask once for the tiles of types switched on one after another", async ({ page, api }) => {
+    await visitMap(page, { token: stubToken(), filter: "type=W&ssid=_%" });
+    await waitForNetworkAtCenter(page);
+    await openFilters(page);
+
+    // Clicked in the page, so the clicks come exactly 100ms apart.
+    await typeToggles(page).evaluate(async (group, labels) => {
+      for (const [i, label] of labels.entries()) {
+        if (i > 0) await new Promise((resolve) => setTimeout(resolve, 100));
+        group.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!.click();
+      }
+    }, ["BT", "BLE", "GSM"]);
+
+    await expect.poll(() => tileTypes(api)).toContain("W|B|E|G");
+    expect(tileTypes(api).filter((types) => ["W|B", "W|B|E"].includes(types!))).toEqual([]);
   });
 
   test("follow types typed into the query field", async ({ page }) => {
@@ -150,7 +170,7 @@ test.describe("network type toggles", () => {
 });
 
 test.describe("tiles on a filter change", () => {
-  const typeOf = (url: string) => new URL(url).searchParams.get("type");
+  const param = (route: Route, name: string) => new URL(route.request().url()).searchParams.get(name);
 
   /** From now on, the stub server holds every tile request until the test answers it or releases them. */
   async function holdTiles(page: Page) {
@@ -163,7 +183,7 @@ test.describe("tiles on a filter change", () => {
   }
 
   test("keep the networks on the map until the new filter's tiles are there", async ({ page }) => {
-    await visitMap(page, { token: stubToken() });
+    await visitMap(page, { token: stubToken(), filter: "type=W&ssid=_%" });
     await waitForNetworkAtCenter(page);
     await openFilters(page);
     const { held } = await holdTiles(page);
@@ -175,7 +195,7 @@ test.describe("tiles on a filter change", () => {
   });
 
   test("cancel the requests for a filter changed again before they were answered", async ({ page }) => {
-    await visitMap(page, { token: stubToken() });
+    await visitMap(page, { token: stubToken(), filter: "type=W&ssid=_%" });
     await waitForNetworkAtCenter(page);
     await openFilters(page);
     const { held, release } = await holdTiles(page);
@@ -184,21 +204,22 @@ test.describe("tiles on a filter change", () => {
       if (isTile(new URL(request.url()))) failed.add(request.url());
     });
 
-    await toggle(page, "WiFi").click();
-    await expect.poll(() => held.length).toBeGreaterThan(0);
     await toggle(page, "BT").click();
+    await expect.poll(() => held.length).toBeGreaterThan(0);
+    // A name no network has.
+    await enterFilter(page, "type=W|B&ssid=none");
 
-    const forFilter = (types: string) => held.filter((route) => typeOf(route.request().url()) === types);
-    const superseded = forFilter("B|E|G|C|D|L|N");
+    const forName = (ssid: string) => held.filter((route) => param(route, "ssid") === ssid);
+    const superseded = forName("_%");
     expect(superseded.length).toBeGreaterThan(0);
     await expect
       .poll(() => superseded.filter((route) => !failed.has(route.request().url())).length, "still running")
       .toBe(0);
 
     // The current filter's tiles, answered, take the WiFi network away.
-    await expect.poll(() => forFilter("E|G|C|D|L|N").length).toBeGreaterThan(0);
+    await expect.poll(() => forName("none").length).toBeGreaterThan(0);
     await release();
-    for (const route of forFilter("E|G|C|D|L|N")) await route.fallback();
+    for (const route of forName("none")) await route.fallback();
     await waitForNoNetworkAtCenter(page);
   });
 });

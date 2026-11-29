@@ -4,7 +4,7 @@
   import { page } from "$app/state";
   import { api, handleMapError, transformRequest } from "#lib/api.ts";
   import { hideSplash } from "#lib/splash.ts";
-  import { networkLayers, type NetworkLayer } from "#lib/network-types.ts";
+  import { filterWithoutTypes, listedTypes, networkLayers, type NetworkLayer } from "#lib/network-types.ts";
   import { toQueryString } from "#lib/filter-query.ts";
   import { attributionCookie, readCookie, writeCookie } from "#lib/ui-cookies.ts";
   import { TapMarker, type TapState } from "#lib/tap-marker.ts";
@@ -15,6 +15,7 @@
     NavigationControl,
     GeolocateControl,
     setWorkerUrl,
+    type FilterSpecification,
     type GeoJSONSource,
     type MapMouseEvent,
     type MapGeoJSONFeature,
@@ -90,19 +91,31 @@
   let tapMarker: { for: typeof tapped; marker: TapMarker } | undefined;
 
   /*
-   * Every filter, and every reload after an import, gets a vector source of its own: `networks-1`,
-   * `networks-2`, … MapLibre's `setTiles` on one source would refetch each tile without cancelling
-   * the request still running for the old URL, and draw that one's response too when it arrives,
-   * so quick filter changes piled up requests. Removing a source does cancel the requests of its
-   * tiles that are still loading.
+   * Every filter that needs new tiles, and every reload after an import, gets a vector source of
+   * its own: `networks-1`, `networks-2`, … MapLibre's `setTiles` on one source would refetch each
+   * tile without cancelling the request still running for the old URL, and draw that one's
+   * response too when it arrives, so quick filter changes piled up requests. Removing a source
+   * does cancel the requests of its tiles that are still loading.
    *
    * The newest source that has finished loading stays on screen until the next one has, so the
    * networks don't blink out on every change. Any other older source goes at once.
+   *
+   * Types are switched off one after another to get to the ones wanted, so a change of the types
+   * alone needs no new tiles while the current source holds every type shown: each network in a
+   * tile carries its type, and the layers hide the others (`showTypes`). A type it doesn't hold
+   * waits `typeLoadDelay` for more to be switched on before the tiles load.
    */
   let networkGeneration = 0;
-  /** Oldest first; the last one has the current filter. At most the shown one and the current one. */
+  /**
+   * Oldest first; the last one has the current filter, or the same with more types. At most the
+   * shown one and the current one.
+   */
   let networkSources: string[] = [];
   let shownNetworkSource: string | undefined;
+  /** The filter the last of `networkSources` loaded its tiles with. */
+  let networkFilter = "";
+  const typeLoadDelay = 300;
+  let pendingLoad: ReturnType<typeof setTimeout> | undefined;
   let pointerOverNetwork = false;
 
   const geojsonSource = "geojson";
@@ -141,7 +154,7 @@
     const current = filter;
     untrack(() => {
       selection = undefined;
-      if (networkSources.length > 0) loadNetworks(current);
+      if (networkSources.length > 0) applyFilter(current);
     });
   });
   $effect(() => markTap(tapped, tapState));
@@ -228,6 +241,8 @@
     networkSubscriptions = [];
 
     for (const source of networkSources) removeNetworkSource(source);
+    cancelPendingLoad();
+    networkFilter = "";
 
     pointerOverNetwork = false;
     map.getCanvas().style.cursor = "";
@@ -235,8 +250,44 @@
     selection = undefined;
   }
 
-  /** Loads the networks for `filter` into a new source, and drops older ones that are still loading. */
+  /**
+   * Shows the networks for `filter`: from the tiles there are when only the types changed and they
+   * hold every type shown, else from new ones, which wait a moment when only types were switched on.
+   */
+  function applyFilter(filter: string) {
+    cancelPendingLoad();
+    const types = listedTypes(filter);
+    showTypes(types);
+    if (filterWithoutTypes(filter) !== filterWithoutTypes(networkFilter)) loadNetworks(filter);
+    else if (!holdsTypes(listedTypes(networkFilter), types)) {
+      pendingLoad = setTimeout(() => loadNetworks(filter), typeLoadDelay);
+    }
+  }
+
+  /** Whether tiles loaded for the `loaded` types have every one of the `wanted`; `undefined` is every type. */
+  function holdsTypes(loaded: string[] | undefined, wanted: string[] | undefined) {
+    if (!loaded) return true;
+    return wanted !== undefined && wanted.every((type) => loaded.includes(type));
+  }
+
+  /** Hides every network but those of `types` in the network layers; `undefined` shows all. */
+  function showTypes(types: string[] | undefined) {
+    const filter: FilterSpecification | null = types ? ["in", ["get", "type"], ["literal", types]] : null;
+    for (const id of networkLayerIds()) map.setFilter(id, filter);
+  }
+
+  function cancelPendingLoad() {
+    clearTimeout(pendingLoad);
+    pendingLoad = undefined;
+  }
+
+  /**
+   * Loads the networks for `filter` into a new source, and drops older ones that are still loading.
+   * Its tiles hold only the filter's types, so its layers hide none until a type is switched off.
+   */
   function loadNetworks(filter: string) {
+    cancelPendingLoad();
+    networkFilter = filter;
     const source = `networks-${++networkGeneration}`;
     map.addSource(source, {
       type: "vector",
@@ -504,7 +555,10 @@
   }
 
   onMount(setupMap);
-  onDestroy(() => map?.remove());
+  onDestroy(() => {
+    cancelPendingLoad();
+    map?.remove();
+  });
 </script>
 
 <div class="map-wrap" class:north-up={northUp}>

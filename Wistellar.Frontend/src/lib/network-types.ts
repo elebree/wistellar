@@ -59,10 +59,20 @@ export const typeColor = (type: NetworkType | undefined) => (type ? networkLayer
 
 const TYPE = "type";
 
+/** The types the filter lists, or `undefined` when it lists none: then the server sends every type, NFC included. */
+export function listedTypes(filter: string): string[] | undefined {
+  const listed = decode(getFilterParam(filter, TYPE) ?? "").split("|").filter((code) => code !== "");
+  return listed.length > 0 ? listed : undefined;
+}
+
+/** The filter without its `type`, to tell a change of the types from any other change. */
+export function filterWithoutTypes(filter: string): string {
+  return setFilterParam(filter, TYPE, undefined);
+}
+
 /** The types the filter shows: the listed ones, or every type with a toggle when none are listed. */
 export function shownTypes(filter: string): string[] {
-  const listed = decode(getFilterParam(filter, TYPE) ?? "").split("|").filter((code) => code !== "");
-  return listed.length > 0 ? listed : networkTypes.map((type) => type.code);
+  return listedTypes(filter) ?? networkTypes.map((type) => type.code);
 }
 
 /**
