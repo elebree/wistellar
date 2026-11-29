@@ -159,6 +159,9 @@
   });
   $effect(() => markTap(tapped, tapState));
   $effect(() => {
+    if (!network && !loadingId) selection = undefined;
+  });
+  $effect(() => {
     if (dataVersion === 0) return;
     untrack(() => {
       network = undefined;
@@ -403,7 +406,7 @@
       selectNetwork(hit.feature, hit.position);
       return;
     }
-    if (loadingId) selection = undefined;
+    selection = undefined;
     network = undefined;
   }
 

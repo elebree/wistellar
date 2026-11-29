@@ -1,5 +1,6 @@
+import { inflateSync } from "node:zlib";
 import type { Locator, Page } from "@playwright/test";
-import { test, expect, positionOf, stubToken } from "./stub-api";
+import { test, expect, observationsOf, positionOf, stubToken } from "./stub-api";
 import { canvas, canvasCenter, panel, visitMap, waitForNetworkAtCenter } from "./map";
 
 const token = stubToken();
@@ -9,15 +10,28 @@ const tapMarker = (page: Page) => page.locator(".tap-marker");
 const markedDot = (page: Page) => tapMarker(page).locator(".dot");
 const shownMac = (page: Page) => panel(page).getByRole("button", { name: /^Copy MAC or cell ID: / });
 
-/** Where stub network `to` is drawn, in CSS pixels from where `from` is, at `zoom` (512px tiles). */
-function offsetBetween(from: string, to: string, zoom: number) {
+/** Where position `to` is drawn, in CSS pixels from where `from` is, at `zoom` (512px tiles). */
+function offsetBetween(from: [number, number], to: [number, number], zoom: number) {
   const world = 512 * 2 ** zoom;
   const pixel = ([lng, lat]: [number, number]) => ({
     x: ((lng + 180) / 360) * world,
     y: ((1 - Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360)) / Math.PI) / 2) * world,
   });
-  const [a, b] = [pixel(positionOf(from)), pixel(positionOf(to))];
+  const [a, b] = [pixel(from), pixel(to)];
   return { x: b.x - a.x, y: b.y - a.y };
+}
+
+/** The color shown at a point of the page, as [r, g, b], from a one-pixel screenshot. */
+async function colorAt(page: Page, { x, y }: { x: number; y: number }) {
+  const png = await page.screenshot({ clip: { x: Math.round(x), y: Math.round(y), width: 1, height: 1 } });
+  const [bitDepth, colorType] = [png[24], png[25]];
+  if (bitDepth !== 8 || (colorType !== 2 && colorType !== 6)) throw new Error("Not an 8-bit RGB(A) PNG");
+  const data: Buffer[] = [];
+  for (let at = 8; at < png.length; at += 12 + png.readUInt32BE(at)) {
+    if (png.toString("ascii", at + 4, at + 8) === "IDAT") data.push(png.subarray(at + 8, at + 8 + png.readUInt32BE(at)));
+  }
+  // One row of one pixel after its filter byte: every filter leaves the first pixel of the first row as it is.
+  return [...inflateSync(Buffer.concat(data)).subarray(1, 4)];
 }
 
 /** Keeps the network details from arriving until the returned function is called. */
@@ -97,7 +111,7 @@ test.describe("picking a network on a touch screen", () => {
       await visitMap(page, { token, zoom });
       await waitForNetworkAtCenter(page);
       const { x, y } = await canvasCenter(page);
-      const other = offsetBetween("00:00:00:00:00:01", "00:00:00:00:00:04", zoom);
+      const other = offsetBetween(positionOf("00:00:00:00:00:01"), positionOf("00:00:00:00:00:04"), zoom);
       const [toOther, toCenter] = [1 - share, share].map((part) => part * Math.hypot(other.x, other.y));
       expect(Math.max(toOther, toCenter), "both within a fingertip of the tap").toBeLessThan(24);
 
@@ -202,5 +216,57 @@ test.describe("the mark on the tapped network", () => {
     expect(animations.filter((a) => a.properties.includes("transform"))).toEqual([]);
     release();
     await expect(tapMarker(page)).toHaveAttribute("data-state", "shown");
+  });
+});
+
+test.describe("the tapped network's observations", () => {
+  const center = "00:00:00:00:00:01";
+  // Close enough in that the stub's two observations, a few metres apart, are drawn well apart.
+  const zoom = 18;
+  const observationColor = [180, 34, 34]; // #B42222
+
+  /** Whether the second observation of the network at the center is drawn, beside the network's dot. */
+  async function observationDrawn(page: Page) {
+    const { x, y } = await canvasCenter(page);
+    const offset = offsetBetween(positionOf(center), observationsOf(center)[1], zoom);
+    const color = await colorAt(page, { x: x + offset.x, y: y + offset.y });
+    return color.every((channel, i) => Math.abs(channel - observationColor[i]) <= 8);
+  }
+
+  test("show while the details do, and go when they close, with their button or a click elsewhere", async ({
+    page,
+  }) => {
+    await visitMap(page, { token, at: center, zoom });
+    await waitForNetworkAtCenter(page);
+    const { x, y } = await canvasCenter(page);
+    await page.mouse.click(x, y);
+    await expect(shownMac(page)).toHaveText(center);
+    await expect.poll(() => observationDrawn(page)).toBe(true);
+    await panel(page).getByRole("button", { name: "Close" }).click();
+    await expect.poll(() => observationDrawn(page)).toBe(false);
+
+    await page.mouse.click(x, y);
+    await expect(shownMac(page)).toHaveText(center);
+    await expect.poll(() => observationDrawn(page)).toBe(true);
+    await page.mouse.click(150, 650);
+    await expect(panel(page)).toHaveCount(0);
+    await expect.poll(() => observationDrawn(page)).toBe(false);
+  });
+
+  test("go when the details fail to load", async ({ page }) => {
+    await visitMap(page, { token, at: center, zoom });
+    await waitForNetworkAtCenter(page);
+    await page.route(
+      (url) => url.pathname === "/geo/network",
+      (route) => route.fulfill({ status: 500 }),
+    );
+    const observations = page.waitForResponse((response) => new URL(response.url()).pathname === "/geo/location");
+    const { x, y } = await canvasCenter(page);
+    await page.mouse.click(x, y);
+    await observations;
+    await expect(tapMarker(page)).toHaveCount(0);
+    // Long enough for the observations to be drawn, had they stayed.
+    await page.waitForTimeout(500);
+    expect(await observationDrawn(page)).toBe(false);
   });
 });

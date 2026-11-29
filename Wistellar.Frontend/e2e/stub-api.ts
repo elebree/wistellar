@@ -18,6 +18,15 @@ export function positionOf(bssid: string): [number, number] {
   return feature.geometry.coordinates as [number, number];
 }
 
+/** [lon, lat] of a stub network's observations: two, a few metres apart, the first on the network. */
+export function observationsOf(bssid: string): [number, number][] {
+  const [lon, lat] = positionOf(bssid);
+  return [
+    [lon, lat],
+    [lon + 0.0001, lat + 0.00005],
+  ];
+}
+
 /** A JWT the SPA can read. It never checks the signature, so there is none. */
 export function stubToken(name = user.name, expiresInSeconds = 3600): string {
   const part = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
@@ -148,12 +157,7 @@ export class StubApi {
     await page.route(
       (url) => url.pathname === "/geo/location",
       (route) => {
-        // Two observations a few metres apart around the network.
-        const [lon, lat] = positionOf(query(route.request(), "bssid") ?? "");
-        const features = [
-          [lon, lat],
-          [lon + 0.0001, lat + 0.00005],
-        ].map((coordinates, i) => ({
+        const features = observationsOf(query(route.request(), "bssid") ?? "").map((coordinates, i) => ({
           type: "Feature",
           geometry: { type: "Point", coordinates },
           properties: { level: -50 - i * 10 },
