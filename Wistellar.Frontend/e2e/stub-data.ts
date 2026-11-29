@@ -1,7 +1,8 @@
 import type { FeatureCollection, Point } from "geojson";
 
 // Stub networks, shaped like the /geo/network response. 02 and 03 share a position on purpose: a
-// wifi and a bluetooth point on top of each other.
+// wifi and a bluetooth point on top of each other. So do the cell 00101_1_1 and the bluetooth 05
+// nearly: about 2.8px apart at zoom 14, so that the cell's dot, drawn on top, covers half of 05's.
 export const networks: FeatureCollection<Point> = {
   type: "FeatureCollection",
   features: [
@@ -78,6 +79,44 @@ export const networks: FeatureCollection<Point> = {
         loc: 2,
         dist: 12,
         dur: 328,
+        vendor: null,
+      },
+    },
+    {
+      type: "Feature",
+      id: "00101_1_1",
+      geometry: { type: "Point", coordinates: [13.36, 52.54] },
+      properties: {
+        type: "L",
+        bssid: "00101_1_1",
+        ssid: "Stub Operator",
+        cap: "LTE;00101",
+        lasttime: 1792885194000,
+        lastlat: 52.54,
+        lastlon: 13.36,
+        level: -90,
+        loc: 1,
+        dist: 0,
+        dur: 0,
+        vendor: null,
+      },
+    },
+    {
+      type: "Feature",
+      id: "00:00:00:00:00:05",
+      geometry: { type: "Point", coordinates: [13.36012, 52.54] },
+      properties: {
+        type: "B",
+        bssid: "00:00:00:00:00:05",
+        ssid: "Stub Headset",
+        cap: "Headset;10",
+        lasttime: 1792885194000,
+        lastlat: 52.54,
+        lastlon: 13.36012,
+        level: -60,
+        loc: 1,
+        dist: 0,
+        dur: 0,
         vendor: null,
       },
     },

@@ -130,6 +130,8 @@
 
   // Drawn bottom to top: bluetooth, wifi, cell.
   const layerNames = ["bluetooth", "wifi", "cell"] as const;
+  /** A network's dot, in CSS pixels; a click this near its position lands on it. */
+  const dotRadius = 4;
   const layerIdsOf = (source: string) => layerNames.map((layer) => `${source}-${layer}`);
   const networkLayerIds = () => networkSources.flatMap(layerIdsOf);
 
@@ -308,7 +310,7 @@
           source,
           "source-layer": layer,
           paint: {
-            "circle-radius": 4,
+            "circle-radius": dotRadius,
             "circle-color": networkLayers[layer],
           },
         },
@@ -379,6 +381,7 @@
         // Tiles give longitudes within ±180°, while the map may show a copy of the world beside it.
         const position = new LngLat(lng + 360 * Math.round((near.lng - lng) / 360), lat);
         const distance = map.project(position).dist(point);
+        if (distance <= dotRadius) return { feature, position, distance };
         if (distance <= reach && distance < (nearest?.distance ?? Infinity)) {
           nearest = { feature, position, distance };
         }
@@ -396,9 +399,9 @@
   }
 
   /**
-   * One listener for the whole map: a click picks the nearest network within reach, even where
-   * points of several layers overlap. A click out of reach of every network closes the details and
-   * drops any still loading.
+   * One listener for the whole map: a click picks the network on top under it, or the nearest within
+   * reach, even where points of several layers overlap. A click out of reach of every network closes
+   * the details and drops any still loading.
    */
   function onMapClick(e: MapMouseEvent) {
     const hit = networkAt(e.point, reachOf(e.originalEvent));

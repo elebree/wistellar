@@ -121,6 +121,60 @@ test.describe("picking a network on a touch screen", () => {
   }
 });
 
+test.describe("picking where a dot on top covers a nearer network below", () => {
+  // The cell's dot is drawn on top of the bluetooth network's, whose position is under its edge.
+  const cell = "00101_1_1";
+  const bluetooth = "00:00:00:00:00:05";
+  const zoom = 14;
+
+  /**
+   * The point `along` pixels from the cell toward the bluetooth network, on the map centered on the
+   * cell, and how far that is from each of them.
+   */
+  async function towardBluetooth(page: Page, along: number) {
+    const { x, y } = await canvasCenter(page);
+    const offset = offsetBetween(positionOf(cell), positionOf(bluetooth), zoom);
+    const apart = Math.hypot(offset.x, offset.y);
+    return {
+      x: x + (offset.x / apart) * along,
+      y: y + (offset.y / apart) * along,
+      toCell: along,
+      toBluetooth: Math.abs(apart - along),
+    };
+  }
+
+  test("a click on the dot on top picks it", async ({ page }) => {
+    await visitMap(page, { token, at: cell, zoom });
+    await waitForNetworkAtCenter(page);
+    const point = await towardBluetooth(page, 2);
+    expect(point.toBluetooth, "nearer to the bluetooth network").toBeLessThan(point.toCell);
+    await page.mouse.click(point.x, point.y);
+    await expect(shownMac(page)).toHaveText(cell);
+  });
+
+  test("a click where the dot below shows picks that one", async ({ page }) => {
+    await visitMap(page, { token, at: cell, zoom });
+    await waitForNetworkAtCenter(page);
+    // Off the cell's dot, 4px in radius, and on the bluetooth network's.
+    const point = await towardBluetooth(page, 6);
+    expect(point.toBluetooth).toBeLessThan(4);
+    await page.mouse.click(point.x, point.y);
+    await expect(shownMac(page)).toHaveText(bluetooth);
+  });
+
+  test.describe("on a touch screen", () => {
+    test.use({ hasTouch: true });
+
+    test("a tap on the dot on top picks it", async ({ page }) => {
+      await visitMap(page, { token, at: cell, zoom });
+      await waitForNetworkAtCenter(page);
+      const point = await towardBluetooth(page, 2);
+      await page.touchscreen.tap(point.x, point.y);
+      await expect(shownMac(page)).toHaveText(cell);
+    });
+  });
+});
+
 test.describe("the mark on the tapped network", () => {
   test("shows on the network at once, in its layer's color, and pulses until the details arrive", async ({
     page,
