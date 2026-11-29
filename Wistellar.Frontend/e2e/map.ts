@@ -79,7 +79,7 @@ export async function signIn(page: Page) {
   await expect(dialog(page)).not.toHaveAttribute("open");
 }
 
-async function canvasCenter(page: Page) {
+export async function canvasCenter(page: Page) {
   const box = (await canvas(page).boundingBox())!;
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 }

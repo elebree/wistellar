@@ -4,12 +4,14 @@
   import { page } from "$app/state";
   import { api, handleMapError, transformRequest } from "#lib/api.ts";
   import { hideSplash } from "#lib/splash.ts";
-  import { networkLayers } from "#lib/network-types.ts";
+  import { networkLayers, type NetworkLayer } from "#lib/network-types.ts";
   import { toQueryString } from "#lib/filter-query.ts";
   import { attributionCookie, readCookie, writeCookie } from "#lib/ui-cookies.ts";
+  import { TapMarker, type TapState } from "#lib/tap-marker.ts";
 
   import {
     Map,
+    LngLat,
     NavigationControl,
     GeolocateControl,
     setWorkerUrl,
@@ -17,10 +19,11 @@
     type MapMouseEvent,
     type MapGeoJSONFeature,
     type IControl,
+    type Point,
     type Subscription,
   } from "maplibre-gl";
   import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
-  import type { Feature, FeatureCollection } from "geojson";
+  import type { Feature, FeatureCollection, Geometry, Position } from "geojson";
 
   setWorkerUrl(workerUrl);
 
@@ -66,6 +69,25 @@
   let northUp = $state(true);
   let selection = $state<string>();
   let networkSubscriptions: Subscription[] = [];
+
+  /** The network last tapped, where it is drawn and in its layer's color, for `tapMarker`. */
+  let tapped = $state.raw<{ id: string; position: LngLat; color: string }>();
+  /** The network whose details are on their way. */
+  let loadingId = $state<string>();
+  /** The network whose details are in `network`. */
+  let shownId = $state<string>();
+  /**
+   * The tapped network's mark stays while its details load and while they show. A filter change
+   * drops details still loading but keeps those that show; any other network's details, or none,
+   * end the mark.
+   */
+  const tapState = $derived.by((): TapState | undefined => {
+    if (!tapped) return undefined;
+    if (loadingId === tapped.id && selection === tapped.id) return "loading";
+    if (network && shownId === tapped.id) return "shown";
+    return undefined;
+  });
+  let tapMarker: { for: typeof tapped; marker: TapMarker } | undefined;
 
   /*
    * Every filter, and every reload after an import, gets a vector source of its own: `networks-1`,
@@ -122,6 +144,7 @@
       if (networkSources.length > 0) loadNetworks(current);
     });
   });
+  $effect(() => markTap(tapped, tapState));
   $effect(() => {
     if (dataVersion === 0) return;
     untrack(() => {
@@ -262,27 +285,82 @@
     if (shownNetworkSource === source) shownNetworkSource = undefined;
   }
 
-  /** A pointer cursor over a network. Layers come and go with each filter, so this queries them all. */
+  /**
+   * How far from a network's position a click may land and still pick it, in CSS pixels; the dots
+   * are 8px across. A fingertip covers far more than a mouse pointer: touch targets are made about
+   * 48px across.
+   */
+  const mouseReach = 10;
+  const touchReach = 24;
+
+  /** The reach for the device that clicked. */
+  function reachOf(event: MouseEvent): number {
+    // Current browsers send a click as a pointer event; for older ones, the screen's main pointer.
+    const pointerType = (event as Partial<PointerEvent>).pointerType;
+    const coarse = pointerType ? pointerType !== "mouse" : matchMedia("(pointer: coarse)").matches;
+    return coarse ? touchReach : mouseReach;
+  }
+
+  function positionsOf(geometry: Geometry): Position[] {
+    if (geometry.type === "Point") return [geometry.coordinates];
+    if (geometry.type === "MultiPoint") return geometry.coordinates;
+    return [];
+  }
+
+  /**
+   * The network drawn nearest to `point`, if one is within `reach` pixels of it, and where it is
+   * drawn. Layers come and go with each filter, so this queries them all.
+   */
+  function networkAt(point: Point, reach: number) {
+    const box: [[number, number], [number, number]] = [
+      [point.x - reach, point.y - reach],
+      [point.x + reach, point.y + reach],
+    ];
+    const near = map.unproject(point);
+    let nearest: { feature: MapGeoJSONFeature; position: LngLat; distance: number } | undefined;
+    // Topmost first, and only a nearer one replaces it: of networks drawn on top of each other,
+    // the one on top wins.
+    for (const feature of map.queryRenderedFeatures(box, { layers: networkLayerIds() })) {
+      for (const [lng, lat] of positionsOf(feature.geometry)) {
+        // Tiles give longitudes within ±180°, while the map may show a copy of the world beside it.
+        const position = new LngLat(lng + 360 * Math.round((near.lng - lng) / 360), lat);
+        const distance = map.project(position).dist(point);
+        if (distance <= reach && distance < (nearest?.distance ?? Infinity)) {
+          nearest = { feature, position, distance };
+        }
+      }
+    }
+    return nearest;
+  }
+
+  /** A pointer cursor wherever a click would pick a network. */
   function onMapMouseMove(e: MapMouseEvent) {
-    const over = map.queryRenderedFeatures(e.point, { layers: networkLayerIds() }).length > 0;
+    const over = networkAt(e.point, mouseReach) !== undefined;
     if (over === pointerOverNetwork) return;
     pointerOverNetwork = over;
     map.getCanvas().style.cursor = over ? "pointer" : "";
   }
 
   /**
-   * One listener for the whole map: a click on a network selects it, even where points of several
-   * layers overlap, and a click anywhere else closes the details.
+   * One listener for the whole map: a click picks the nearest network within reach, even where
+   * points of several layers overlap. A click out of reach of every network closes the details and
+   * drops any still loading.
    */
   function onMapClick(e: MapMouseEvent) {
-    const [feature] = map.queryRenderedFeatures(e.point, { layers: networkLayerIds() });
-    if (feature) selectNetwork(feature);
-    else network = undefined;
+    const hit = networkAt(e.point, reachOf(e.originalEvent));
+    if (hit) {
+      selectNetwork(hit.feature, hit.position);
+      return;
+    }
+    if (loadingId) selection = undefined;
+    network = undefined;
   }
 
-  async function selectNetwork(feature: MapGeoJSONFeature) {
+  async function selectNetwork(feature: MapGeoJSONFeature, position: LngLat) {
     const id = feature.id ?? feature.properties?._NetTopologySuite_id;
     selection = id;
+    loadingId = id;
+    tapped = { id, position, color: networkLayers[feature.sourceLayer as NetworkLayer] };
 
     let info: Feature | undefined;
     try {
@@ -292,11 +370,26 @@
       // Don't leave the previous network's details up next to this network's observations.
       if (selection === id) network = undefined;
       return;
+    } finally {
+      if (loadingId === id) loadingId = undefined;
     }
     // Another click, a filter change or a sign-out happened while this was loading.
     if (selection !== id) return;
 
+    shownId = id;
     network = info?.properties ?? { bssid: id };
+  }
+
+  /** Puts the mark on the tapped network, moves it on with the details, and takes it off. */
+  function markTap(tap: typeof tapped, state: TapState | undefined) {
+    if (tapMarker && (tapMarker.for !== tap || !state)) {
+      tapMarker.marker.remove();
+      tapMarker = undefined;
+    }
+    if (!tap || !state) return;
+    // A new one for each tap, even of the same network, so that it bursts again.
+    tapMarker ??= { for: tap, marker: new TapMarker(map, tap.position, tap.color) };
+    tapMarker.marker.state = state;
   }
 
   function keepAttributionCollapsed(container: HTMLElement) {

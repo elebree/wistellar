@@ -1,0 +1,149 @@
+/*
+ * The mark on the network last tapped (src/lib/tap-marker.ts), in the color of the network's layer
+ * (`--tap-color`). On the tap the network's dot grows, with a white edge, and a ring bursts from
+ * it. While the details load, rings keep leaving the dot, the first once the burst is done, so a
+ * quick answer shows none. Once the details show, those rings fade and only the dot stays, until
+ * the details close and it fades too.
+ *
+ * Only transform and opacity move, which the browser animates off the main thread, so the mark keeps
+ * moving while the map is busy with tiles. The rings stop with the loading: `display: none` cancels
+ * their animations, which would otherwise keep running unseen as long as the details show.
+ */
+.tap-marker {
+  /* MapLibre centers this on the network. With no size, its corner is the network's position, and
+     each part is centered on it below. */
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+
+.tap-marker .tap,
+.tap-marker .waves {
+  position: absolute;
+  left: 0;
+  top: 0;
+}
+
+.tap-marker :is(.burst, .wave, .dot) {
+  --size: 14px;
+  position: absolute;
+  left: calc(var(--size) / -2);
+  top: calc(var(--size) / -2);
+  width: var(--size);
+  height: var(--size);
+  box-sizing: border-box;
+  border-radius: 50%;
+}
+
+/* The network's own dot is 8px across. */
+.tap-marker .dot {
+  background: var(--tap-color);
+  border: 2.5px solid white;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.4);
+  animation: tap-pop 0.4s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.tap-marker .burst {
+  --size: 72px;
+  border: 3px solid var(--tap-color);
+  opacity: 0;
+  animation: tap-burst 0.6s cubic-bezier(0.2, 0.7, 0.3, 1);
+}
+
+.tap-marker .waves {
+  transition:
+    opacity 0.25s,
+    display 0.25s allow-discrete;
+}
+
+.tap-marker[data-state="shown"] .waves {
+  opacity: 0;
+  display: none;
+}
+
+.tap-marker .wave {
+  --size: 60px;
+  border: 2px solid var(--tap-color);
+  background: color-mix(in srgb, var(--tap-color) 15%, transparent);
+  opacity: 0;
+  animation: tap-wave 1.4s cubic-bezier(0.2, 0.6, 0.4, 1) 0.35s infinite;
+}
+
+.tap-marker .wave + .wave {
+  animation-delay: 1.05s;
+}
+
+.tap-marker.leaving .tap {
+  animation: tap-leave 0.2s ease-in forwards;
+}
+
+@keyframes tap-pop {
+  from {
+    transform: scale(0.4);
+  }
+}
+
+@keyframes tap-burst {
+  from {
+    opacity: 0.9;
+    transform: scale(0.2);
+  }
+  to {
+    opacity: 0;
+    transform: none;
+  }
+}
+
+@keyframes tap-wave {
+  0% {
+    opacity: 0;
+    transform: scale(0.25);
+  }
+  15% {
+    opacity: 0.8;
+  }
+  100% {
+    opacity: 0;
+    transform: none;
+  }
+}
+
+@keyframes tap-leave {
+  to {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+}
+
+/* Without motion: no burst and no growing; the loading blinks a still ring instead. */
+@media (prefers-reduced-motion: reduce) {
+  .tap-marker .dot {
+    animation: none;
+  }
+
+  .tap-marker .burst,
+  .tap-marker .wave + .wave {
+    display: none;
+  }
+
+  .tap-marker .wave {
+    --size: 32px;
+    animation: tap-blink 1.2s ease-in-out infinite;
+  }
+
+  .tap-marker.leaving .tap {
+    animation-name: tap-fade;
+  }
+}
+
+@keyframes tap-blink {
+  50% {
+    opacity: 0.8;
+  }
+}
+
+@keyframes tap-fade {
+  to {
+    opacity: 0;
+  }
+}
