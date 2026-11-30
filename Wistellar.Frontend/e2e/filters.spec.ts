@@ -25,6 +25,27 @@ const shortForm = (page: Page, name: string | RegExp) =>
   page.getByRole("button", { name, exact: typeof name === "string" });
 /** The count under a type's badge in the short form, by type code. */
 const typeCount = (page: Page, code: string) => page.locator(`.summary.types .type-count[data-type="${code}"]`);
+
+type CountsRecord = { typeCounts: Record<string, string[]> };
+/** Records every number each type's count shows on its way, in `window.typeCounts`, by type code. */
+async function recordCounts(page: Page) {
+  await page.addInitScript(() => {
+    (window as unknown as CountsRecord).typeCounts = {};
+    new MutationObserver(() => {
+      const record = (window as unknown as CountsRecord).typeCounts;
+      for (const count of document.querySelectorAll<HTMLElement>(".type-count[data-type]")) {
+        const shown = (record[count.dataset.type!] ??= []);
+        if (shown.at(-1) !== count.textContent) shown.push(count.textContent ?? "");
+      }
+    }).observe(document, { subtree: true, childList: true, characterData: true });
+  });
+}
+const recordedCounts = (page: Page, code: string) =>
+  page.evaluate((code) => (window as unknown as CountsRecord).typeCounts[code] ?? [], code);
+const forgetRecordedCounts = (page: Page) =>
+  page.evaluate(() => ((window as unknown as CountsRecord).typeCounts = {}));
+/** The numbers in the order shown, nothing as 0. */
+const numbers = (shown: string[]) => shown.map((text) => Number(text || 0));
 const rangeChips = (page: Page) => shortForm(page, /^(Seen across|Seen over|Locations):/);
 const patternField = (page: Page, label: string) =>
   filtersPane(page).getByRole("textbox", { name: label, exact: true });
@@ -281,11 +302,35 @@ test.describe("filters pane", () => {
     // The badges in the middle again, as in the other chips.
     await enterFilter(page, "type=W|E&ssid=No such network");
     await expect(types).toHaveAttribute("title", "Network types: WiFi, Bluetooth LE\nIn view: 0 WiFi, 0 Bluetooth LE");
-    await expect(types.locator(".type-count")).toHaveCount(0);
+    for (const code of ["W", "E"]) await expect(typeCount(page, code)).toBeHidden();
     const chip = (await types.boundingBox())!;
     const badge = (await types.locator(".type-badge").first().boundingBox())!;
     expect(badge.y + badge.height / 2).toBeCloseTo(chip.y + chip.height / 2, 0);
     expect(chip.height).toBe((await menuButton(page).boundingBox())!.height);
+  });
+
+  test("counts up and down to a new count, and jumps to it with reduced motion", async ({ page }) => {
+    await recordCounts(page);
+    await visitMap(page, { token: stubToken(), zoom: 12, filter: "type=W|E" });
+    await expect(typeCount(page, "W")).toHaveText("3");
+    const up = await recordedCounts(page, "W");
+    expect(up.some((text) => text === "1" || text === "2"), `up through a number between: ${up}`).toBe(true);
+    expect(numbers(up)).toEqual(numbers(up).sort((a, b) => a - b));
+
+    await forgetRecordedCounts(page);
+    await enterFilter(page, "type=W|E&ssid=No such network");
+    await expect(typeCount(page, "W")).toBeHidden();
+    const down = await recordedCounts(page, "W");
+    expect(down.some((text) => text === "1" || text === "2"), `down through a number between: ${down}`).toBe(true);
+    expect(numbers(down)).toEqual(numbers(down).sort((a, b) => b - a));
+    expect(down.at(-1)).toBe("");
+
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await forgetRecordedCounts(page);
+    await enterFilter(page, "type=W|E");
+    await expect(typeCount(page, "W")).toHaveText("3");
+    // From nothing straight to 3.
+    expect((await recordedCounts(page, "W")).filter((text) => text !== "")).toEqual(["3"]);
   });
 
   // The network at the center is "Stub WiFi One", 00:00:00:00:00:01; the default `_%` is any name.

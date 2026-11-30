@@ -1,5 +1,6 @@
 <script lang="ts">
   import Icon from "./Icon.svelte";
+  import AnimatedCount from "./AnimatedCount.svelte";
   import { networkTypeOf, shownTypes, typeColor, typesLimited } from "#lib/network-types.ts";
   import { boundedRanges, describeBounds } from "#lib/range-filters.ts";
   import { limitedPatterns } from "#lib/pattern-filters.ts";
@@ -18,14 +19,20 @@
   const fullCount = new Intl.NumberFormat("en");
   const shortCount = new Intl.NumberFormat("en", { notation: "compact" });
 
-  // Only what limits the map.
-  let limitedTypes = $derived(typesLimited(filter) ? shownTypes(filter).map((code) => networkTypeOf(code)) : []);
+  // Only what limits the map. Each type once: its badge's count counts up and down by its code.
+  let limitedTypes = $derived(
+    typesLimited(filter) ? [...new Set(shownTypes(filter))].map((code) => ({ code, type: networkTypeOf(code) })) : [],
+  );
   let countsInView = $derived(
     limitedTypes
-      .flatMap((type) => (type && counts?.[type.code] !== undefined ? [`${fullCount.format(counts[type.code])} ${type.label}`] : []))
+      .flatMap(({ code, type }) =>
+        type && counts?.[code] !== undefined ? [`${fullCount.format(counts[code])} ${type.label}`] : [],
+      )
       .join(", "),
   );
-  let withCounts = $derived(limitedTypes.some((type) => type && counts?.[type.code]));
+  // The numbers the counts show on their way, so that the last one counts down before its line goes.
+  let shownCounts = $state<Record<string, number>>({});
+  let withCounts = $derived(limitedTypes.some(({ code, type }) => type && shownCounts[code] > 0));
   let patterns = $derived(limitedPatterns(filter));
   let bounded = $derived(boundedRanges(filter, new Date()));
   let any = $derived(limitedTypes.length > 0 || patterns.length > 0 || bounded.length > 0);
@@ -39,12 +46,12 @@
 {#if any}
   <div class="summary-row maplibregl-ctrl" data-opens-filters>
     {#if limitedTypes.length > 0}
-      {@const names = limitedTypes.map((type, i) => type?.label ?? shownTypes(filter)[i]).join(", ")}
+      {@const names = limitedTypes.map(({ code, type }) => type?.label ?? code).join(", ")}
       <!--
         Under each type's badge, inside the button, how many of its networks the map draws in the
-        view; nothing for none. The button stays as high as the other chips, and with no count to
-        show, the line goes and the badges are in the middle again. The tooltip says the same in
-        words.
+        view; nothing for none. A count counts up or down to a new one. The button stays as high as
+        the other chips, and with no count to show, the line goes and the badges are in the middle
+        again. The tooltip says the same in words.
       -->
       <button
         type="button"
@@ -53,16 +60,20 @@
         title={`Network types: ${names}` + (countsInView ? `\nIn view: ${countsInView}` : "")}
         onclick={() => onopen(".type-toggles button")}
       >
-        {#each limitedTypes as type, i (i)}
+        {#each limitedTypes as { code, type } (code)}
           {#if type}
-            {@const count = counts?.[type.code]}
             <span class="type-column">
               <span class="type-badge" style:--type-color={typeColor(type)}>
                 <Icon svg={type.icon} class="size-5" />
               </span>
-              {#if withCounts}
-                <span class="type-count" data-type={type.code}>{count ? shortCount.format(count) : ""}</span>
-              {/if}
+              <AnimatedCount
+                class="type-count"
+                data-type={code}
+                hidden={!withCounts}
+                value={counts?.[code]}
+                format={(count) => shortCount.format(count)}
+                bind:shown={shownCounts[code]}
+              />
             </span>
           {/if}
         {/each}
@@ -142,7 +153,7 @@
     padding-block: 3px 1px;
   }
 
-  .summary-row .summary.types .type-count {
+  .summary-row .summary.types :global(.type-count) {
     height: 10px;
     font-size: 10px;
     font-weight: 600;
