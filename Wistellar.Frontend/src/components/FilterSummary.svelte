@@ -6,14 +6,26 @@
 
   interface Props {
     filter: string;
+    /** How many networks of each type the map draws in the view, by type code; a type without one has none yet. */
+    counts?: Record<string, number>;
     /** Opens the filters pane with the focus on the control `selector` finds. */
     onopen: (selector: string) => void;
   }
 
-  let { filter, onopen }: Props = $props();
+  let { filter, counts, onopen }: Props = $props();
+
+  // "1,234" in the tooltip, "1.2K" under a badge, where a count has the badge's width.
+  const fullCount = new Intl.NumberFormat("en");
+  const shortCount = new Intl.NumberFormat("en", { notation: "compact" });
 
   // Only what limits the map.
   let limitedTypes = $derived(typesLimited(filter) ? shownTypes(filter).map((code) => networkTypeOf(code)) : []);
+  let countsInView = $derived(
+    limitedTypes
+      .flatMap((type) => (type && counts?.[type.code] !== undefined ? [`${fullCount.format(counts[type.code])} ${type.label}`] : []))
+      .join(", "),
+  );
+  let withCounts = $derived(limitedTypes.some((type) => type && counts?.[type.code]));
   let patterns = $derived(limitedPatterns(filter));
   let bounded = $derived(boundedRanges(filter, new Date()));
   let any = $derived(limitedTypes.length > 0 || patterns.length > 0 || bounded.length > 0);
@@ -28,17 +40,29 @@
   <div class="summary-row maplibregl-ctrl" data-opens-filters>
     {#if limitedTypes.length > 0}
       {@const names = limitedTypes.map((type, i) => type?.label ?? shownTypes(filter)[i]).join(", ")}
+      <!--
+        Under each type's badge, inside the button, how many of its networks the map draws in the
+        view; nothing for none. The button stays as high as the other chips, and with no count to
+        show, the line goes and the badges are in the middle again. The tooltip says the same in
+        words.
+      -->
       <button
         type="button"
-        class="summary types"
+        class={["summary types", withCounts && "with-counts"]}
         aria-label="Network types: {names}"
-        title="Network types: {names}"
+        title={`Network types: ${names}` + (countsInView ? `\nIn view: ${countsInView}` : "")}
         onclick={() => onopen(".type-toggles button")}
       >
         {#each limitedTypes as type, i (i)}
           {#if type}
-            <span class="type-badge" style:--type-color={typeColor(type)}>
-              <Icon svg={type.icon} class="size-5" />
+            {@const count = counts?.[type.code]}
+            <span class="type-column">
+              <span class="type-badge" style:--type-color={typeColor(type)}>
+                <Icon svg={type.icon} class="size-5" />
+              </span>
+              {#if withCounts}
+                <span class="type-count" data-type={type.code}>{count ? shortCount.format(count) : ""}</span>
+              {/if}
             </span>
           {/if}
         {/each}
@@ -101,6 +125,31 @@
   .summary-row .summary.types {
     gap: 4px;
     padding-inline: 9px;
+  }
+
+  /* A badge with its count under it, as wide as the badge: a wider count spills out evenly on both
+     sides. */
+  .summary-row .summary.types .type-column {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    width: 20px;
+  }
+
+  /* The badges move up, and the count's line comes under them, in the same 36px. */
+  .summary-row .summary.types.with-counts {
+    align-items: flex-start;
+    padding-block: 3px 1px;
+  }
+
+  .summary-row .summary.types .type-count {
+    height: 10px;
+    font-size: 10px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    line-height: 10px;
+    color: var(--color-gray-700);
+    white-space: nowrap;
   }
 
   .summary-row .summary.range,

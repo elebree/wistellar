@@ -30,6 +30,8 @@
   let importOpen = $state(false);
   let dataVersion = $state(0);
   let network = $state<Record<string, unknown>>();
+  // How many networks of each type the map draws in the view, for the short form of the filter.
+  let counts = $state<Record<string, number>>();
   let filters = $state<Filters>();
   let timeFilterHeight = $state(0);
   let timeFilterOpenHeight = $state(0);
@@ -155,6 +157,7 @@
         signedIn={auth.signedIn}
         {dataVersion}
         bind:network
+        bind:counts
       >
         {#snippet controls()}
           {#if auth.signedIn}
@@ -172,7 +175,7 @@
         bind:clientHeight={topControlsHeight}
       >
         {#if auth.signedIn}
-          <FilterSummary {filter} onopen={(selector) => filters?.show(selector)} />
+          <FilterSummary {filter} {counts} onopen={(selector) => filters?.show(selector)} />
         {/if}
       </div>
       <!-- On phones the details panel takes the top, and its close button the menu button's place. -->

@@ -9,6 +9,7 @@ import {
   linkFilter,
   menuButton,
   openFilters,
+  typeToggles,
   visitMap,
   waitForNetworkAtCenter,
   waitForNoNetworkAtCenter,
@@ -22,6 +23,8 @@ const summary = (page: Page, label: string) =>
 /** A button of the short form, by its accessible name ("Seen over: over 1 h"). */
 const shortForm = (page: Page, name: string | RegExp) =>
   page.getByRole("button", { name, exact: typeof name === "string" });
+/** The count under a type's badge in the short form, by type code. */
+const typeCount = (page: Page, code: string) => page.locator(`.summary.types .type-count[data-type="${code}"]`);
 const rangeChips = (page: Page) => shortForm(page, /^(Seen across|Seen over|Locations):/);
 const patternField = (page: Page, label: string) =>
   filtersPane(page).getByRole("textbox", { name: label, exact: true });
@@ -229,6 +232,60 @@ test.describe("filters pane", () => {
     await types.click();
     await expect(filtersPane(page)).toBeVisible();
     await expect(filtersPane(page).getByRole("button", { name: "WiFi", exact: true })).toBeFocused();
+  });
+
+  // At zoom 12 the view holds every stub network: the WiFi 01, 02 and 04, the beacon 03, the
+  // headset 05 and the cell 00101_1_1. At 14 the headset and the cell, top left, are far out of it.
+  test("shows under each type in the short form how many of its networks the map draws in the view", async ({
+    page,
+  }) => {
+    await visitMap(page, { token: stubToken(), zoom: 12, filter: "type=W|E" });
+    const types = shortForm(page, "Network types: WiFi, Bluetooth LE");
+    await expect(typeCount(page, "W")).toHaveText("3");
+    await expect(typeCount(page, "E")).toHaveText("1");
+    await expect(types).toHaveAttribute("title", "Network types: WiFi, Bluetooth LE\nIn view: 3 WiFi, 1 Bluetooth LE");
+    // In the button, each under its badge, and the button as high as the other chips.
+    const chip = (await types.boundingBox())!;
+    expect(chip.height).toBe((await menuButton(page).boundingBox())!.height);
+    await expect(types).toHaveCSS("border-radius", "18px");
+    for (const [i, code] of ["W", "E"].entries()) {
+      const badge = (await types.locator(".type-badge").nth(i).boundingBox())!;
+      const count = (await typeCount(page, code).boundingBox())!;
+      expect(count.x + count.width / 2, `${code} centered under its badge`).toBeCloseTo(badge.x + badge.width / 2, 0);
+      expect(count.y, `${code} under its badge`).toBeGreaterThanOrEqual(badge.y + badge.height - 0.5);
+      expect(count.y + count.height, `${code} in the button`).toBeLessThanOrEqual(chip.y + chip.height);
+    }
+
+    // A type switched on counts once its tiles are there.
+    await openFilters(page);
+    await typeToggles(page).getByRole("button", { name: "BT", exact: true }).click();
+    const allTypes = shortForm(page, "Network types: WiFi, Bluetooth, Bluetooth LE");
+    await expect(typeCount(page, "B")).toHaveText("1");
+
+    // Counted again for the new view. None shows nothing, but the tooltip says 0.
+    for (const zoom of [13, 14]) {
+      await page.locator(".maplibregl-ctrl-zoom-in").click();
+      await expect.poll(() => urlParam(page, "z")).toBe(zoom.toFixed(1));
+    }
+    await expect(allTypes).toHaveAttribute("title", /\nIn view: \d+ WiFi, 0 Bluetooth, \d+ Bluetooth LE$/);
+    await expect(typeCount(page, "B")).toHaveText("");
+  });
+
+  test("counts only the networks that pass the filter, and has no line for counts while none do", async ({ page }) => {
+    await visitMap(page, { token: stubToken(), zoom: 12, filter: "type=W|E&ssid=Stub WiFi One" });
+    const types = shortForm(page, "Network types: WiFi, Bluetooth LE");
+    await expect(types).toHaveAttribute("title", "Network types: WiFi, Bluetooth LE\nIn view: 1 WiFi, 0 Bluetooth LE");
+    await expect(typeCount(page, "W")).toHaveText("1");
+    await expect(typeCount(page, "E")).toHaveText("");
+
+    // The badges in the middle again, as in the other chips.
+    await enterFilter(page, "type=W|E&ssid=No such network");
+    await expect(types).toHaveAttribute("title", "Network types: WiFi, Bluetooth LE\nIn view: 0 WiFi, 0 Bluetooth LE");
+    await expect(types.locator(".type-count")).toHaveCount(0);
+    const chip = (await types.boundingBox())!;
+    const badge = (await types.locator(".type-badge").first().boundingBox())!;
+    expect(badge.y + badge.height / 2).toBeCloseTo(chip.y + chip.height / 2, 0);
+    expect(chip.height).toBe((await menuButton(page).boundingBox())!.height);
   });
 
   // The network at the center is "Stub WiFi One", 00:00:00:00:00:01; the default `_%` is any name.

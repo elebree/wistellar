@@ -4,7 +4,13 @@
   import { page } from "$app/state";
   import { api, handleMapError, transformRequest } from "#lib/api.ts";
   import { hideSplash } from "#lib/splash.ts";
-  import { filterWithoutTypes, listedTypes, networkLayers, type NetworkLayer } from "#lib/network-types.ts";
+  import {
+    filterWithoutTypes,
+    listedTypes,
+    networkLayers,
+    networkTypes,
+    type NetworkLayer,
+  } from "#lib/network-types.ts";
   import { toQueryString } from "#lib/filter-query.ts";
   import { attributionCookie, readCookie, writeCookie } from "#lib/ui-cookies.ts";
   import { TapMarker, type TapState } from "#lib/tap-marker.ts";
@@ -44,6 +50,13 @@
      */
     network?: Record<string, unknown>;
     /**
+     * How many networks of each type the map draws in the view, by type code, counted each time the
+     * map comes to rest. It counts what is drawn: only the types shown, and of those only the ones
+     * the shown tiles hold, so a type switched on gets its count once its tiles have loaded.
+     * `undefined` until the first count and while signed out.
+     */
+    counts?: Record<string, number>;
+    /**
      * The page's own buttons for the column down the right edge, on top of the zoom buttons. The
      * page gives them and the map's buttons one look.
      */
@@ -59,6 +72,7 @@
     dataVersion = 0,
     onChangeView,
     network = $bindable(),
+    counts = $bindable(),
     controls,
   }: Props = $props();
 
@@ -114,6 +128,10 @@
   let shownNetworkSource: string | undefined;
   /** The filter the last of `networkSources` loaded its tiles with. */
   let networkFilter = "";
+  /** The filter each of `networkSources` loaded its tiles with. */
+  let sourceFilters: Record<string, string> = {};
+  /** The source, view and filter `counts` were counted for, to count only when one changed. */
+  let countedFor = "";
   const typeLoadDelay = 300;
   let pendingLoad: ReturnType<typeof setTimeout> | undefined;
   let pointerOverNetwork = false;
@@ -236,7 +254,10 @@
         if (e.sourceId === networkSources.at(-1)) settleNetworks();
       }),
       // A failed tile fires no `sourcedata`; the source still counts as loaded then.
-      map.on("idle", settleNetworks),
+      map.on("idle", () => {
+        settleNetworks();
+        countNetworks();
+      }),
     ];
     loadNetworks(filter);
   }
@@ -253,6 +274,8 @@
     map.getCanvas().style.cursor = "";
     network = undefined;
     selection = undefined;
+    counts = undefined;
+    countedFor = "";
   }
 
   /**
@@ -322,6 +345,7 @@
       if (old !== shownNetworkSource) removeNetworkSource(old);
     }
     networkSources.push(source);
+    sourceFilters[source] = filter;
   }
 
   /** Once the current source has loaded, it is the one shown, and the older one can go. */
@@ -338,7 +362,36 @@
     }
     if (map.getSource(source)) map.removeSource(source);
     networkSources = networkSources.filter((s) => s !== source);
+    delete sourceFilters[source];
     if (shownNetworkSource === source) shownNetworkSource = undefined;
+  }
+
+  /**
+   * Counts the networks the shown source draws in the view into `counts`, by type. A network near a
+   * tile's edge can come in two tiles, so each counts once. The types shown that its tiles hold but
+   * none of which are in view count 0; types they don't hold get no count.
+   */
+  function countNetworks() {
+    const source = shownNetworkSource;
+    if (!source) return;
+    const view = [source, map.getBounds().toArray().join(), filter].join(" ");
+    if (view === countedFor) return;
+    countedFor = view;
+
+    const held = listedTypes(sourceFilters[source]);
+    const shown = listedTypes(filter) ?? networkTypes.map((type) => type.code);
+    const next: Record<string, number> = {};
+    for (const code of shown) if (!held || held.includes(code)) next[code] = 0;
+
+    const seen = new Set<unknown>();
+    for (const feature of map.queryRenderedFeatures({ layers: layerIdsOf(source) })) {
+      const id = feature.id ?? feature.properties?._NetTopologySuite_id;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const type = String(feature.properties?.type);
+      next[type] = (next[type] ?? 0) + 1;
+    }
+    counts = next;
   }
 
   /**
