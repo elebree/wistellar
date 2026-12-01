@@ -10,7 +10,7 @@
   import Filters from "../components/Filters.svelte";
   import FilterSummary from "../components/FilterSummary.svelte";
   import { auth } from "#lib/auth.svelte.ts";
-  import { loadSavedFilter, loadSavedView, saveFilter, saveView } from "#lib/saved-view.ts";
+  import { loadSavedFilter, loadSavedView, saveFilter, saveView, type MapView } from "#lib/saved-view.ts";
   import { filterParams } from "#lib/filter-query.ts";
   import signInIcon from "lucide-static/icons/log-in.svg?raw";
   import signOutIcon from "lucide-static/icons/log-out.svg?raw";
@@ -18,13 +18,24 @@
   import uploadIcon from "lucide-static/icons/upload.svg?raw";
   import Icon from "../components/Icon.svelte";
   import { page } from "$app/state";
-  import { goto } from "$app/navigation";
+  import { afterNavigate, goto } from "$app/navigation";
 
-  let lat = $state<number>(21.76);
-  let lon = $state<number>(8.53);
-  let zoom = $state<number>(1.1);
+  const defaultView: MapView = { zoom: 1.1, lat: 21.76, lon: 8.53 };
   // Where the map is, for the URL: the start's view until the map reports its own.
-  let view = { zoom: 1.1, lat: 21.76, lon: 8.53 };
+  let view = defaultView;
+  // The view the map is told to show: the start's, then each one the back and forward buttons go to.
+  let shownView = $state.raw(defaultView);
+  // The URL as the page last wrote it, or as the back and forward buttons brought it.
+  let writtenUrl: string | undefined;
+  // How long the map has to stay at a view for that view to keep its history entry.
+  const stayTime = 2000;
+  // Whether the current history entry stays when the view changes, rather than taking the new view:
+  // it has the start, a filter change, a view the map stayed at, or the back or forward buttons
+  // brought it.
+  let entryKept = true;
+  let stayTimer: ReturnType<typeof setTimeout> | undefined;
+  // Whether the map's last move followed the location.
+  let followed = false;
   // Types in the toggles' order, so switching one off and on again gives back the same filter.
   let filter = $state<string>("type=W|B|E|G|C|D|L|N&ssid=_%&time[gt]=1d");
   let importOpen = $state(false);
@@ -69,48 +80,60 @@
 
     // A view or filter in the URL, from a link or a reload, wins. Without one, as when the
     // installed app starts, the last ones come back.
-    const searchParams = new URLSearchParams(page.url.searchParams.toString());
-    const savedView = loadSavedView();
-    if (["lat", "lon", "z"].some((name) => searchParams.has(name))) {
-      lat = parseFloat(searchParams.get("lat") ?? "21.76");
-      lon = parseFloat(searchParams.get("lon") ?? "8.53");
-      zoom = parseFloat(searchParams.get("z") ?? "1.1");
-    } else if (savedView) {
-      lat = savedView.lat;
-      lon = savedView.lon;
-      zoom = savedView.zoom;
+    const linked = readUrl(page.url.search);
+    view = shownView = linked.view ?? loadSavedView() ?? view;
+    // A link's view is kept for the next start too, though the map doesn't move.
+    saveView(view);
+    filter = linked.filter ?? loadSavedFilter() ?? filter;
+  });
+
+  // Each filter change, and each view the map stayed at, is a history entry of its own. Back and
+  // forward bring one of them into the URL, and the map and the filter go there with it.
+  afterNavigate(({ type, to }) => {
+    if (type !== "popstate" || !to) return;
+    const linked = readUrl(to.url.search);
+    if (linked.view) {
+      view = shownView = linked.view;
+      saveView(view);
     }
-    view = { zoom, lat, lon };
-
-    searchParams.delete("lat");
-    searchParams.delete("lon");
-    searchParams.delete("z");
-    // Decoded, `+` included: the filter's values are plain text.
-    const urlFilter = Array.from(searchParams, ([name, value]) => `${name}=${value}`).join("&");
-
-    if (urlFilter != "") filter = urlFilter;
-    else filter = loadSavedFilter() ?? filter;
+    if (linked.filter) filter = linked.filter;
+    followed = false;
+    keepEntry();
+    // The entry is there already: the filter's write below must not add it again.
+    writtenUrl = urlOf(view, filter);
   });
 
   // The first run comes after onMount has picked the view and the filter.
   $effect(() => {
     saveFilter(filter);
-    writeUrl();
+    if (writeUrl()) keepEntry();
   });
 
   $effect(() => {
     if (!auth.signedIn) importOpen = false;
   });
 
-  /**
-   * Writes the view and the filter into the URL, the whole of it from the page's state. Built on the
-   * URL instead, a write would lose what an earlier one had added: `goto` changes the URL only when
-   * its navigation is done, and a newer navigation cancels the one still on its way. At the start,
-   * the map reporting its view would drop the filter that way.
-   */
-  function writeUrl() {
-    if (typeof window === "undefined") return; // Skip on server
+  /** The view and the filter in a URL's query, each where it has any of its parameters. */
+  function readUrl(query: string): { view?: MapView; filter?: string } {
+    const params = new URLSearchParams(query);
+    let view: MapView | undefined;
+    if (["lat", "lon", "z"].some((name) => params.has(name))) {
+      view = {
+        lat: parseFloat(params.get("lat") ?? String(defaultView.lat)),
+        lon: parseFloat(params.get("lon") ?? String(defaultView.lon)),
+        zoom: parseFloat(params.get("z") ?? String(defaultView.zoom)),
+      };
+    }
 
+    params.delete("lat");
+    params.delete("lon");
+    params.delete("z");
+    // Decoded, `+` included: the filter's values are plain text.
+    const filter = Array.from(params, ([name, value]) => `${name}=${value}`).join("&");
+    return { view, filter: filter || undefined };
+  }
+
+  function urlOf(view: MapView, filter: string) {
     const params = new URLSearchParams();
     params.set("z", view.zoom.toFixed(1));
     params.set("lat", view.lat.toFixed(7));
@@ -118,15 +141,50 @@
     // The filter replaces everything else, so a parameter taken out of the filter (the slider
     // drops `time[lt]` for "Last 24 hours") leaves the URL as well.
     for (const [name, value] of filterParams(filter)) params.set(name, value);
-
-    goto(`${window.location.pathname}?${params.toString()}`, { replaceState: false });
+    return `${window.location.pathname}?${params.toString()}`;
   }
 
-  function onChangeView(zoom: number, lat: number, lon: number) {
-    view = { zoom, lat, lon };
+  /**
+   * Writes the view and the filter into the URL, the whole of it from the page's state. Built on the
+   * URL instead, a write would lose what an earlier one had added: `goto` changes the URL only when
+   * its navigation is done, and a newer navigation cancels the one still on its way. At the start,
+   * the map reporting its view would drop the filter that way.
+   *
+   * A change adds a history entry, for the back button to return to. The start's own write and
+   * `replace` change the current entry instead, and a URL already written writes nothing.
+   * Returns whether it wrote.
+   */
+  function writeUrl(replace = false) {
+    if (typeof window === "undefined") return false; // Skip on server
+
+    const url = urlOf(view, filter);
+    if (url === writtenUrl) return false;
+    replace ||= writtenUrl === undefined;
+    writtenUrl = url;
+    goto(url, { reset: false, replace });
+    return true;
+  }
+
+  function keepEntry() {
+    clearTimeout(stayTimer);
+    entryKept = true;
+  }
+
+  function onChangeView(changed: MapView, following: boolean) {
+    view = changed;
     saveView(view);
-    writeUrl();
+    // A view the map didn't stay at gives its entry to the next one. While the map follows the
+    // location, its moves keep updating the entry the first one added.
+    const replace = !entryKept || (following && followed);
+    followed = following;
+    if (!writeUrl(replace)) return;
+    entryKept = false;
+    clearTimeout(stayTimer);
+    stayTimer = setTimeout(keepEntry, stayTime);
   }
+
+  // Moving on before `stayTime` is up leaves the entry to the view the move ends at.
+  const onMoveStart = () => clearTimeout(stayTimer);
 </script>
 
 {#snippet signedInAs()}
@@ -147,25 +205,22 @@
     style:--time-filter-closed-height="{auth.signedIn ? timeFilterClosedHeight : 0}px"
     style:--top-controls-height="{topControlsHeight}px"
   >
-    {#if lat && lon}
-      <MapLibre
-        {filter}
-        {onChangeView}
-        {zoom}
-        {lat}
-        lng={lon}
-        signedIn={auth.signedIn}
-        {dataVersion}
-        bind:network
-        bind:counts
-      >
-        {#snippet controls()}
-          {#if auth.signedIn}
-            <Filters bind:this={filters} bind:filter />
-          {/if}
-        {/snippet}
-      </MapLibre>
-    {/if}
+    <MapLibre
+      {filter}
+      {onChangeView}
+      {onMoveStart}
+      view={shownView}
+      signedIn={auth.signedIn}
+      {dataVersion}
+      bind:network
+      bind:counts
+    >
+      {#snippet controls()}
+        {#if auth.signedIn}
+          <Filters bind:this={filters} bind:filter />
+        {/if}
+      {/snippet}
+    </MapLibre>
     <div class="maplibregl-control-container">
       {#if network}
         <NetworkPanel properties={network} onclose={() => (network = undefined)} />

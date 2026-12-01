@@ -14,6 +14,7 @@
   import { toQueryString } from "#lib/filter-query.ts";
   import { attributionCookie, readCookie, writeCookie } from "#lib/ui-cookies.ts";
   import { TapMarker, type TapState } from "#lib/tap-marker.ts";
+  import type { MapView } from "#lib/saved-view.ts";
 
   import {
     Map,
@@ -36,14 +37,26 @@
 
   interface Props {
     filter: string;
-    zoom: number;
-    lng: number;
-    lat: number;
+    /**
+     * The view to show: the start's, then each one the page moves the map to, which it flies to.
+     * Each new object moves the map, even to where it already is. The map doesn't report these back
+     * through `onChangeView`, nor where a flight to one ends when something cuts it short.
+     */
+    view: MapView;
     /** Network tiles need a signed-in user, so their source and layers exist only while this is true. */
     signedIn: boolean;
     /** Incremented after an import to reload the visible network tiles. */
     dataVersion?: number;
-    onChangeView?: (zoom: number, lat: number, lng: number) => void;
+    /**
+     * Called each time the map comes to rest somewhere it was moved to: by a gesture, a button, or on
+     * its own to follow the location (`following`).
+     */
+    onChangeView?: (view: MapView, following: boolean) => void;
+    /**
+     * Called when a gesture, a button or following the location starts to move the map away from
+     * where it is. A resize doesn't, though it moves the map too.
+     */
+    onMoveStart?: () => void;
     /**
      * Details of the network last clicked, for the page to show. Cleared by a click on an empty spot of
      * the map, an import and a sign-out; the page clears it to close its panel.
@@ -65,12 +78,11 @@
 
   let {
     filter,
-    zoom,
-    lng,
-    lat,
+    view,
     signedIn,
     dataVersion = 0,
     onChangeView,
+    onMoveStart,
     network = $bindable(),
     counts = $bindable(),
     controls,
@@ -153,11 +165,28 @@
   const layerIdsOf = (source: string) => layerNames.map((layer) => `${source}-${layer}`);
   const networkLayerIds = () => networkSources.flatMap(layerIdsOf);
 
-  $effect(() => changeScale(zoom, lat, lng));
-  function changeScale(zoom: number, lat: number, lng: number) {
-    if (map) {
-      map.setCenter({ lat, lng });
-      map.setZoom(zoom);
+  /**
+   * The page knows the views it gives, so the moves to them aren't reported: each event of such a
+   * move carries this, and the end of a movement it cuts short (inertia, following the location)
+   * comes while `showingView`, before flyTo or jumpTo returns.
+   */
+  const pageViewEvent = { pageView: true };
+  let showingView = false;
+  $effect(() => showView(view));
+  /** Whether the location control makes the move, to follow the location. */
+  const isFollowing = (event: object) => (event as { geolocateSource?: boolean }).geolocateSource === true;
+
+  function showView({ zoom, lat, lon }: MapView) {
+    if (!map) return;
+    const camera = { center: { lat, lng: lon }, zoom };
+    showingView = true;
+    try {
+      // Until the base map has drawn there's nothing to fly from, and the start's view is set
+      // that early. flyTo jumps by itself where the system asks for reduced motion.
+      if (untrack(() => styleLoaded)) map.flyTo(camera, pageViewEvent);
+      else map.jumpTo(camera, pageViewEvent);
+    } finally {
+      showingView = false;
     }
   }
 
@@ -537,9 +566,9 @@
   function setupMap() {
     map = new Map({
       style: mapStyle,
-      center: [lng, lat],
+      center: [view.lon, view.lat],
       minZoom: 3,
-      zoom: zoom,
+      zoom: view.zoom,
       container: mapContainer,
       transformRequest,
     });
@@ -547,14 +576,17 @@
       if (!handleMapError(ev)) console.error(ev);
     });
     keepAttributionCollapsed(map.getContainer());
-    const onViewChangedEvent = () => {
-      const zoom = map.getZoom();
-      const center = map.getCenter();
-      if (onChangeView) onChangeView(zoom, center.lat, center.lng);
-    };
-
-    map.on("zoomend", onViewChangedEvent);
-    map.on("dragend", onViewChangedEvent);
+    // Once per movement, where it ends: after a drag's inertia, and once for a pinch that zooms and
+    // pans. The location control tags the moves it makes to follow the location.
+    map.on("moveend", (event) => {
+      if (showingView || "pageView" in event || !onChangeView) return;
+      const { lat, lng } = map.getCenter();
+      onChangeView({ zoom: map.getZoom(), lat, lon: lng }, isFollowing(event));
+    });
+    // Input starts a movement with its DOM event; a resize starts one with nothing.
+    map.on("movestart", (event) => {
+      if (event.originalEvent || isFollowing(event)) onMoveStart?.();
+    });
 
     map.on("move", () => {
       northUp = [map.getBearing(), map.getPitch(), map.getRoll()].every((angle) => Math.abs(angle) < 0.01);
