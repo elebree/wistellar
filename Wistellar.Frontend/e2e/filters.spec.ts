@@ -425,6 +425,37 @@ test.describe("filters pane", () => {
     await expect(patternChips(page)).toHaveCount(0);
   });
 
+  test("clears a pattern field with its cross, at once and without taking what was typed", async ({ page, api }) => {
+    await visitMap(page, { token: stubToken() });
+    await waitForNetworkAtCenter(page);
+    await openFilters(page);
+    const clearName = filtersPane(page).getByRole("button", { name: "Clear Name" });
+    const clearId = filtersPane(page).getByRole("button", { name: "Clear MAC or cell ID" });
+    await expect(clearName, "the default is text too").toBeVisible();
+    await expect(clearId, "nothing to clear").toHaveCount(0);
+    await expect(filtersPane(page).getByRole("button", { name: /^Clear / }), "none for the query").toHaveCount(1);
+
+    // Emptied, it takes `ssid` out, like an emptied field: networks with and without a name.
+    await clearName.click();
+    await expect(filterBox(page)).toHaveValue("type=W|B|E|G|C|D|L|N&time[gt]=1d");
+    await expect.poll(() => linkFilter(page)).toBe("type=W|B|E|G|C|D|L|N&time[gt]=1d");
+    await expect(nameField(page)).toHaveValue("");
+    await expect(nameField(page), "ready for a new pattern").toBeFocused();
+    await expect(clearName).toHaveCount(0);
+
+    // Typed text shows the cross before it goes into the filter, and the cross drops it unseen.
+    await idField(page).fill("00:00:00:00:00:02");
+    await expect(clearId).toBeVisible();
+    await clearId.click();
+    await expect(idField(page)).toHaveValue("");
+    await expect(idField(page)).toBeFocused();
+    await expect(clearId).toHaveCount(0);
+    await page.keyboard.press("Enter");
+    await expect(filterBox(page)).toHaveValue("type=W|B|E|G|C|D|L|N&time[gt]=1d");
+    await waitForNetworkAtCenter(page);
+    expect(api.tiles.filter((tile) => new URL(tile.url()).searchParams.has("bssid"))).toEqual([]);
+  });
+
   test("takes a whole query typed into the query field, also when the pane closes on the map", async ({ page }) => {
     await visitMap(page, { token: stubToken() });
     await enterFilter(page, "type=W&dwell[gt]=1h");

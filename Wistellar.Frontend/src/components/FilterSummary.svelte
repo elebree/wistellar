@@ -87,7 +87,7 @@
         class="summary pattern"
         aria-label="{pattern.label}: {value}"
         title="{pattern.label}: {value}"
-        onclick={() => onopen(`[data-pattern="${pattern.name}"] input`)}
+        onclick={() => onopen(`input[data-pattern="${pattern.name}"]`)}
       >
         <Icon svg={pattern.icon} class="size-5" />
         <span>{value}</span>

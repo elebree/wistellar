@@ -3,13 +3,20 @@
   import Icon from "./Icon.svelte";
   import TypeToggles from "./TypeToggles.svelte";
   import RangeFilterSlider from "./RangeFilterSlider.svelte";
-  import PatternField from "./PatternField.svelte";
-  import QueryField from "./QueryField.svelte";
+  import FilterTextField from "./FilterTextField.svelte";
   import funnelIcon from "lucide-static/icons/funnel.svg?raw";
+  import codeIcon from "lucide-static/icons/code.svg?raw";
   import radioIcon from "lucide-static/icons/radio.svg?raw";
   import { filterWithAllTypes, typesLimited } from "#lib/network-types.ts";
   import { boundedRanges, filterWithoutRanges, rangeFilters } from "#lib/range-filters.ts";
-  import { filterWithoutPatterns, limitedPatterns, patternFilters, patternSyntax } from "#lib/pattern-filters.ts";
+  import {
+    filterWithPattern,
+    filterWithoutPatterns,
+    limitedPatterns,
+    patternFilters,
+    patternOf,
+    patternSyntax,
+  } from "#lib/pattern-filters.ts";
 
   interface Props {
     /**
@@ -104,13 +111,36 @@
         <TypeToggles bind:filter />
       </div>
       {#each patternFilters as pattern (pattern.name)}
-        <PatternField bind:filter {pattern} syntaxId="{id}-syntax" />
+        <FilterTextField
+          label={pattern.label}
+          hint={pattern.hint}
+          icon={pattern.icon}
+          describedBy="{id}-syntax"
+          data-pattern={pattern.name}
+          placeholder="Any"
+          clearable
+          value={patternOf(filter, pattern)}
+          oncommit={(text) => {
+            if (text.trim() !== patternOf(filter, pattern)) filter = filterWithPattern(filter, pattern, text);
+          }}
+        />
       {/each}
       <p id="{id}-syntax" class="-mt-1.5 text-xs text-gray-500">{patternSyntax}</p>
       {#each rangeFilters as range (range.name)}
         <RangeFilterSlider bind:filter {range} />
       {/each}
-      <QueryField bind:filter />
+      <FilterTextField
+        label="Query"
+        hint="The whole filter, as in the link"
+        icon={codeIcon}
+        id="filter"
+        name="filter"
+        placeholder="Filter query"
+        value={filter}
+        oncommit={(text) => {
+          if (text !== filter) filter = text;
+        }}
+      />
       {#if active}
         <button
           type="button"
