@@ -1,4 +1,4 @@
 allowBuilds:
   esbuild: false
 minimumReleaseAgeExclude:
-  - svelte-time-range@0.2.0
+  - svelte-time-range@0.2.0 || 0.3.0

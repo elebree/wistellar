@@ -19,5 +19,7 @@ export function writeCookie(name: string, value: string) {
 
 /** Whether the time filter's ruler is open on large screens, where it opens by default. */
 export const timeRulerCookie = "time_ruler";
+/** Whether the time filter's ruler is pinned on large screens, where it starts pinned. */
+export const timeRulerPinCookie = "time_ruler_pin";
 /** Whether the map's attribution is collapsed, where MapLibre lets it collapse (narrow maps). */
 export const attributionCookie = "map_attribution";

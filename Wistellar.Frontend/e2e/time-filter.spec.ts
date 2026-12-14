@@ -5,6 +5,15 @@ import { canvas, enterFilter, filterBox, filtersButton, linkFilter, locateButton
 // The time range bar under the map reads and writes the filter's `time[gt]` and `time[lt]`.
 
 const timeline = (page: Page) => page.getByRole("group", { name: "Timeline" });
+/** The pin at the start of the toolbar, while the timeline is open: pressed, it stays open. */
+const pin = (page: Page) => page.locator(".time-filter").getByRole("button", { name: "Timeline", exact: true });
+/** The range text, which opens and closes the timeline. */
+const rangeText = (page: Page, expanded: boolean) => page.locator(".time-filter").getByRole("button", { expanded });
+/** A click on the map, away from the bars at its top and bottom. */
+async function clickMap(page: Page) {
+  const map = (await canvas(page).boundingBox())!;
+  await page.mouse.click(map.x + map.width / 2, map.y + 100);
+}
 /** MapLibre's attribution toggle: a `<summary>`, so not a button by role. */
 const attribution = (page: Page) => page.locator(".maplibregl-ctrl-attrib-button");
 
@@ -139,7 +148,7 @@ test.describe("time range", () => {
     const open = await boxesOf(buttons(page));
     expect(await isOnTop(attribution(page)), "under the open timeline").toBe(false);
 
-    await page.locator(".time-filter").getByRole("button", { expanded: true }).click();
+    await rangeText(page, true).click();
     await expect(timeline(page)).toBeHidden();
     expect(await boxesOf(buttons(page)), "buttons in place").toEqual(open);
     expect(await isOnTop(attribution(page)), "shown above the closed bar").toBe(true);
@@ -157,22 +166,39 @@ test.describe("time range", () => {
   test("closes its timeline on demand only, and starts as it was left", async ({ page }) => {
     await visitMap(page, { token: stubToken() });
     await expect(timeline(page), "open by default").toBeVisible();
+    await expect(pin(page), "pinned by default").toHaveAttribute("aria-pressed", "true");
 
     // Working on the map leaves it open.
-    const map = (await canvas(page).boundingBox())!;
-    await page.mouse.click(map.x + map.width / 2, map.y + 100);
+    await clickMap(page);
     await expect(timeline(page)).toBeVisible();
 
-    await page.locator(".time-filter").getByRole("button", { expanded: true }).click();
+    await rangeText(page, true).click();
     await expect(timeline(page)).toBeHidden();
     await page.reload();
     await expect(page.locator(".time-filter")).toBeVisible();
     await expect(timeline(page), "still closed after a restart").toBeHidden();
 
-    await page.locator(".time-filter").getByRole("button", { expanded: false }).click();
+    await rangeText(page, false).click();
     await expect(timeline(page)).toBeVisible();
     await page.reload();
     await expect(timeline(page), "open again after a restart").toBeVisible();
+  });
+
+  test("closes its timeline on a click on the map once unpinned, and stays unpinned", async ({ page }) => {
+    await visitMap(page, { token: stubToken() });
+    await expect(timeline(page), "open by default").toBeVisible();
+
+    await pin(page).click();
+    await expect(pin(page)).toHaveAttribute("aria-pressed", "false");
+    await expect(timeline(page), "open until a click elsewhere").toBeVisible();
+    await clickMap(page);
+    await expect(timeline(page)).toBeHidden();
+
+    await page.reload();
+    await expect(page.locator(".time-filter")).toBeVisible();
+    await expect(timeline(page), "still closed after a restart").toBeHidden();
+    await rangeText(page, false).click();
+    await expect(pin(page), "still unpinned after a restart").toHaveAttribute("aria-pressed", "false");
   });
 });
 
@@ -194,7 +220,7 @@ test.describe("time range on a phone", () => {
     await expect(card).toHaveCSS("border-radius", "12px 12px 0px 0px");
 
     const closed = await boxesOf(buttons(page));
-    await page.locator(".time-filter").getByRole("button", { expanded: false }).click();
+    await rangeText(page, false).click();
 
     await expect(timeline(page)).toBeVisible();
 
@@ -204,6 +230,48 @@ test.describe("time range on a phone", () => {
     for (const box of closed) {
       expect(box!.y + box!.height, "button above the opened bar").toBeLessThanOrEqual(bar.y);
     }
+  });
+
+  test("closes its timeline on a tap on the map, unless pinned", async ({ page }) => {
+    await visitMap(page, { token: stubToken() });
+    await rangeText(page, false).click();
+    await expect(timeline(page)).toBeVisible();
+    await expect(pin(page), "unpinned by default").toHaveAttribute("aria-pressed", "false");
+
+    await clickMap(page);
+    await expect(timeline(page)).toBeHidden();
+
+    await rangeText(page, false).click();
+    await pin(page).click();
+    await clickMap(page);
+    await expect(timeline(page), "pinned, it stays open").toBeVisible();
+  });
+
+  test("leaves the map's buttons in place while the timeline is pulled open", async ({ page }) => {
+    await visitMap(page, { token: stubToken() });
+    await expect(page.locator(".time-filter")).toBeVisible();
+    await expect(timeline(page)).toBeHidden();
+    const closed = await boxesOf(buttons(page));
+
+    // A finger on the bar pulls it up, first part of the way.
+    const toolbar = page.locator(".time-filter .trs-toolbar");
+    const box = (await toolbar.boundingBox())!;
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    const finger = (type: string, clientY: number) =>
+      toolbar.dispatchEvent(type, { pointerId: 7, pointerType: "touch", isPrimary: true, clientX: x, clientY });
+    await finger("pointerdown", y);
+    await finger("pointermove", y - 20);
+    await finger("pointermove", y - 50);
+    await expect(page.locator(".time-filter .trs-ruler")).toHaveAttribute("data-pulled", "pulling");
+    await expect.poll(() => boxesOf(buttons(page)), "buttons in place, half pulled").toEqual(closed);
+
+    // Past halfway, it opens when let go.
+    await finger("pointermove", y - 100);
+    await finger("pointerup", y - 100);
+    await expect(timeline(page)).toBeVisible();
+    await expect(page.locator(".time-filter .trs-ruler")).not.toHaveAttribute("data-pulled", "pulling");
+    expect(await boxesOf(buttons(page)), "buttons in place, open").toEqual(closed);
   });
 
   test("shows the presets over the map in frosted glass", async ({ page }) => {

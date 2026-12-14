@@ -2,7 +2,7 @@
   import { TimeRangeSlider, labelsEn, type TimeRangeChange } from "svelte-time-range";
   import { MediaQuery } from "svelte/reactivity";
   import { filterWithTimeRange, timeParamsOf, timeRangeFromFilter } from "#lib/time-filter.ts";
-  import { readCookie, timeRulerCookie, writeCookie } from "#lib/ui-cookies.ts";
+  import { readCookie, timeRulerCookie, timeRulerPinCookie, writeCookie } from "#lib/ui-cookies.ts";
 
   interface Props {
     /** The filter query; the slider reads and writes its `time[gt]` and `time[lt]`. */
@@ -29,21 +29,25 @@
   // "This month" to "Nov 1 – now", so only a change from elsewhere (the filter box, a link) does.
   let written: string | undefined;
 
-  // On phones only the toolbar shows, and the timeline opens on demand as a popover: a tap on the
-  // map closes it. Large screens can close it too, but it's open by default and stays as it was
-  // left, across launches.
   const narrow = new MediaQuery("max-width: 639px");
-  let popoverOpen = $state(false);
-  let rulerOpen = $state(readCookie(timeRulerCookie) !== "closed");
+  const phone = $state({ expanded: false, pinned: false });
+  const large = $state({
+    expanded: readCookie(timeRulerCookie) !== "closed",
+    pinned: readCookie(timeRulerPinCookie) !== "unpinned",
+  });
+  const ruler = () => (narrow.current ? phone : large);
   const expanded = {
-    get: () => (narrow.current ? popoverOpen : rulerOpen),
+    get: () => ruler().expanded,
     set(open: boolean) {
-      if (narrow.current) {
-        popoverOpen = open;
-      } else {
-        rulerOpen = open;
-        writeCookie(timeRulerCookie, open ? "open" : "closed");
-      }
+      ruler().expanded = open;
+      if (!narrow.current) writeCookie(timeRulerCookie, open ? "open" : "closed");
+    },
+  };
+  const pinned = {
+    get: () => ruler().pinned,
+    set(pin: boolean) {
+      ruler().pinned = pin;
+      if (!narrow.current) writeCookie(timeRulerPinCookie, pin ? "pinned" : "unpinned");
     },
   };
 
@@ -57,25 +61,19 @@
   // The border box, unlike offsetHeight, keeps fractions of a pixel.
   let boxSize = $state<ResizeObserverSize[]>();
   let bar: HTMLDivElement;
-  let rulerExtent = $state(72);
-  let rulerShown = $state(false);
-  $effect(() => {
-    const card = bar.querySelector(".trs");
-    const ruler = bar.querySelector(".trs-ruler");
-    if (!card || !ruler) return;
-    const observer = new ResizeObserver(([entry]) => {
-      const rulerHeight = entry.borderBoxSize[0].blockSize;
-      rulerShown = rulerHeight > 0;
-      if (rulerShown) rulerExtent = rulerHeight + parseFloat(getComputedStyle(card).rowGap);
-    });
-    observer.observe(ruler);
-    return () => observer.disconnect();
-  });
+  let rulerExtent = 72;
 
   $effect(() => {
     height = boxSize?.[0]?.blockSize ?? 0;
-    openHeight = rulerShown ? height : height + rulerExtent;
-    closedHeight = rulerShown ? height - rulerExtent : height;
+    const card = bar.querySelector<HTMLElement>(".trs");
+    const ruler = card?.querySelector<HTMLElement>(":scope > .trs-ruler");
+    const extent =
+      card && ruler && !ruler.hidden
+        ? ruler.getBoundingClientRect().height + parseFloat(getComputedStyle(card).rowGap)
+        : 0;
+    if (extent > 0 && ruler?.dataset.pulled !== "pulling") rulerExtent = extent;
+    closedHeight = height - extent;
+    openHeight = closedHeight + rulerExtent;
   });
 
   function onchange(change: TimeRangeChange) {
@@ -90,8 +88,9 @@
     bind:from
     bind:to
     bind:expanded={expanded.get, expanded.set}
+    bind:pinned={pinned.get, pinned.set}
     labels={labelsEn}
-    ruler={narrow.current ? "popover" : "toggle"}
+    ruler="collapsible"
     {onchange}
   />
 </div>
@@ -114,13 +113,10 @@
     --trs-border: rgb(15 23 42 / 0.12);
   }
 
-  /* The same frosted glass as the network details panel. Listed twice because the slider's
-     own `.trs[data-collapsible]` card is as specific as `.time-filter .trs`, and comes later. */
-  .time-filter :global(.trs),
+  /* The same frosted glass as the network details panel. The card's padding, border width and
+     corners come from the slider's --trs-card-* variables. */
   .time-filter :global(.trs[data-collapsible]) {
-    padding: 8px;
-    border: 1px solid rgb(255 255 255 / 0.6);
-    border-radius: 12px;
+    border-color: rgb(255 255 255 / 0.6);
     background: var(--glass-background);
     backdrop-filter: var(--glass-filter);
     box-shadow:
@@ -146,20 +142,15 @@
   @media (max-width: 639px) {
     .time-filter {
       padding: 0;
-    }
-
-    .time-filter :global(.trs),
-    .time-filter :global(.trs[data-collapsible]) {
-      padding: 8px max(8px, env(safe-area-inset-right, 0px)) calc(8px + env(safe-area-inset-bottom, 0px))
-        max(8px, env(safe-area-inset-left, 0px));
-      border-width: 1px 0 0;
-      border-radius: 12px 12px 0 0;
+      --trs-card-padding: 8px max(8px, env(safe-area-inset-right, 0px))
+        calc(8px + env(safe-area-inset-bottom, 0px)) max(8px, env(safe-area-inset-left, 0px));
+      --trs-card-border-width: 1px 0 0;
+      --trs-card-radius: 12px 12px 0 0;
     }
   }
 
   /* A touch keeps :hover until the next one, which left the tapped date text grey. */
   @media (hover: none) {
-    .time-filter :global(.trs),
     .time-filter :global(.trs[data-collapsible]) {
       --_hover: transparent;
     }
