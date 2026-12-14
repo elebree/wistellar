@@ -362,6 +362,31 @@ test.describe("filters pane", () => {
     await expect(filterBox(page)).toHaveValue("type=W|B|E|G|C|D|L|N&ssid=stub wifi one|%beacon%&time[gt]=1d");
   });
 
+  test("keeps an & in a name pattern: only one a parameter follows starts the next", async ({ page, api }) => {
+    await visitMap(page, { at: "00:00:00:00:00:04", token: stubToken() });
+    await waitForNetworkAtCenter(page);
+    await openFilters(page);
+
+    await nameField(page).fill("AT&T Mobility");
+    await nameField(page).press("Enter");
+    await expect(filterBox(page)).toHaveValue("type=W|B|E|G|C|D|L|N&ssid=AT&T Mobility&time[gt]=1d");
+    await expect.poll(() => urlParam(page, "ssid")).toBe("AT&T Mobility");
+    await expect.poll(() => lastTileParam(api, "ssid")).toBe("AT&T Mobility");
+    await expect(shortForm(page, "Name: AT&T Mobility")).toBeVisible();
+    await waitForNoNetworkAtCenter(page);
+
+    // The network at the center has an & in its name.
+    await nameField(page).fill('%Stub & "Markup"%');
+    await nameField(page).press("Enter");
+    await expect.poll(() => lastTileParam(api, "ssid")).toBe('%Stub & "Markup"%');
+    await waitForNetworkAtCenter(page);
+
+    await page.reload();
+    await openFilters(page);
+    await expect(nameField(page)).toHaveValue('%Stub & "Markup"%');
+    await expect(filterBox(page)).toHaveValue('type=W|B|E|G|C|D|L|N&ssid=%Stub & "Markup"%&time[gt]=1d');
+  });
+
   test("writes a typed MAC or cell ID pattern into the filter and the tiles", async ({ page, api }) => {
     await visitMap(page, { token: stubToken() });
     await waitForNetworkAtCenter(page);

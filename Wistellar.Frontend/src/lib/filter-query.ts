@@ -1,5 +1,5 @@
 // The filter query's `name=value` pairs, read and changed one parameter at a time. Names and values
-// stay as typed: `ssid=_%` must not be URL-decoded.
+// stay as typed: `ssid=_%` must not be URL-decoded, and an `&` may be part of a value.
 
 export function decode(text: string) {
   try {
@@ -9,9 +9,11 @@ export function decode(text: string) {
   }
 }
 
+const separator = /&+(?=[^&=\s]+=)/;
+
 function split(filter: string): [string, string][] {
   return filter
-    .split("&")
+    .split(separator)
     .filter((part) => part !== "")
     .map((part) => {
       const i = part.indexOf("=");
