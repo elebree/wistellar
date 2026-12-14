@@ -13,11 +13,14 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.15" />
-    <PackageReference Include="Microsoft.AspNetCore.SpaServices.Extensions" Version="10.0.15" />
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.16" />
+    <!-- JwtBearer gets Microsoft.Bcl.Cryptography 10.0.2 through Microsoft.IdentityModel.Tokens, which is
+         open to GHSA-jhxf-6qff-p2jg. Remove once IdentityModel asks for 10.0.16 or later. -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
+    <PackageReference Include="Microsoft.AspNetCore.SpaServices.Extensions" Version="10.0.16" />
     <PackageReference Include="Microsoft.VisualStudio.Azure.Containers.Tools.Targets" Version="1.23.0" />
     <PackageReference Include="Microsoft.AspNetCore.SpaProxy">
-      <Version>10.0.15</Version>
+      <Version>10.0.16</Version>
     </PackageReference>
     <PackageReference Include="Patternimorph" Version="0.1.0" />
     <PackageReference Include="Swashbuckle.AspNetCore" Version="10.3.1" />
