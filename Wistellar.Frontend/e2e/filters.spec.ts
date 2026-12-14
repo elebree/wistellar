@@ -292,6 +292,21 @@ test.describe("filters pane", () => {
     await expect(typeCount(page, "B")).toHaveText("");
   });
 
+  test("shows the types with their counts also while every type is shown", async ({ page }) => {
+    await visitMap(page, { token: stubToken(), zoom: 12, filter: "type=W|B|E|G|C|D|L|N" });
+    await expect(filtersButton(page), "nothing limits the map").not.toHaveClass(/active/);
+    const names = "WiFi, Bluetooth, Bluetooth LE, GSM, CDMA, UMTS (3G), LTE (4G), 5G NR";
+    const types = shortForm(page, `Network types: ${names}`);
+    await expect(types.locator(".type-badge")).toHaveCount(8);
+    await expect(types).toHaveAttribute(
+      "title",
+      `Network types: ${names}\nIn view: 3 WiFi, 1 Bluetooth, 1 Bluetooth LE, 0 GSM, 0 CDMA, 0 UMTS (3G), 1 LTE (4G), 0 5G NR`,
+    );
+    for (const [code, count] of Object.entries({ W: "3", B: "1", E: "1", L: "1", G: "", N: "" })) {
+      await expect(typeCount(page, code), code).toHaveText(count);
+    }
+  });
+
   test("counts only the networks that pass the filter, and has no line for counts while none do", async ({ page }) => {
     await visitMap(page, { token: stubToken(), zoom: 12, filter: "type=W|E&ssid=Stub WiFi One" });
     const types = shortForm(page, "Network types: WiFi, Bluetooth LE");
@@ -517,7 +532,7 @@ test.describe("filters pane", () => {
     await expect(filtersButton(page)).not.toHaveClass(/active/);
     await expect(rangeChips(page)).toHaveCount(0);
     await expect(patternChips(page)).toHaveCount(0);
-    await expect(shortForm(page, /^Network types:/)).toHaveCount(0);
+    await expect(shortForm(page, /^Network types:/).locator(".type-badge"), "all types again").toHaveCount(8);
     await expect(filtersPane(page).getByRole("button", { name: "Reset" })).toHaveCount(0);
   });
 

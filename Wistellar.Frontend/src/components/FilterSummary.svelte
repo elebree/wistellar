@@ -1,7 +1,7 @@
 <script lang="ts">
   import Icon from "./Icon.svelte";
   import AnimatedCount from "./AnimatedCount.svelte";
-  import { networkTypeOf, shownTypes, typeColor, typesLimited } from "#lib/network-types.ts";
+  import { networkTypeOf, shownTypes, typeColor } from "#lib/network-types.ts";
   import { boundedRanges, describeBounds } from "#lib/range-filters.ts";
   import { limitedPatterns } from "#lib/pattern-filters.ts";
 
@@ -19,12 +19,9 @@
   const fullCount = new Intl.NumberFormat("en");
   const shortCount = new Intl.NumberFormat("en", { notation: "compact" });
 
-  // Only what limits the map. Each type once: its badge's count counts up and down by its code.
-  let limitedTypes = $derived(
-    typesLimited(filter) ? [...new Set(shownTypes(filter))].map((code) => ({ code, type: networkTypeOf(code) })) : [],
-  );
+  let types = $derived([...new Set(shownTypes(filter))].map((code) => ({ code, type: networkTypeOf(code) })));
   let countsInView = $derived(
-    limitedTypes
+    types
       .flatMap(({ code, type }) =>
         type && counts?.[code] !== undefined ? [`${fullCount.format(counts[code])} ${type.label}`] : [],
       )
@@ -32,84 +29,79 @@
   );
   // The numbers the counts show on their way, so that the last one counts down before its line goes.
   let shownCounts = $state<Record<string, number>>({});
-  let withCounts = $derived(limitedTypes.some(({ code, type }) => type && shownCounts[code] > 0));
+  let withCounts = $derived(types.some(({ code, type }) => type && shownCounts[code] > 0));
   let patterns = $derived(limitedPatterns(filter));
   let bounded = $derived(boundedRanges(filter, new Date()));
-  let any = $derived(limitedTypes.length > 0 || patterns.length > 0 || bounded.length > 0);
 </script>
 
 <!--
-  The short form of the filters pane, in the top row left of the menu button, wrapping onto more
-  lines where it runs out of room. Each button opens the pane at its control; `data-opens-filters`
-  keeps the pane from taking a press on one for a press outside it. Nothing limits the map, no row.
+  The short form of the filters pane.
 -->
-{#if any}
-  <div class="summary-row maplibregl-ctrl" data-opens-filters>
-    {#if limitedTypes.length > 0}
-      {@const names = limitedTypes.map(({ code, type }) => type?.label ?? code).join(", ")}
-      <!--
-        Under each type's badge, inside the button, how many of its networks the map draws in the
-        view; nothing for none. A count counts up or down to a new one. The button stays as high as
-        the other chips, and with no count to show, the line goes and the badges are in the middle
-        again. The tooltip says the same in words.
-      -->
-      <button
-        type="button"
-        class={["summary types", withCounts && "with-counts"]}
-        aria-label="Network types: {names}"
-        title={`Network types: ${names}` + (countsInView ? `\nIn view: ${countsInView}` : "")}
-        onclick={() => onopen(".type-toggles button")}
-      >
-        {#each limitedTypes as { code, type } (code)}
-          {#if type}
-            <span class="type-column">
-              <span class="type-badge" style:--type-color={typeColor(type)}>
-                <Icon svg={type.icon} class="size-5" />
-              </span>
-              <AnimatedCount
-                class="type-count"
-                data-type={code}
-                hidden={!withCounts}
-                value={counts?.[code]}
-                format={(count) => shortCount.format(count)}
-                bind:shown={shownCounts[code]}
-              />
+<div class="summary-row maplibregl-ctrl" data-opens-filters>
+  {#if types.length > 0}
+    {@const names = types.map(({ code, type }) => type?.label ?? code).join(", ")}
+    <!--
+      Under each type's badge, inside the button, how many of its networks the map draws in the
+      view; nothing for none. A count counts up or down to a new one. The button stays as high as
+      the other chips, and with no count to show, the line goes and the badges are in the middle
+      again. The tooltip says the same in words.
+    -->
+    <button
+      type="button"
+      class={["summary types", withCounts && "with-counts"]}
+      aria-label="Network types: {names}"
+      title={`Network types: ${names}` + (countsInView ? `\nIn view: ${countsInView}` : "")}
+      onclick={() => onopen(".type-toggles button")}
+    >
+      {#each types as { code, type } (code)}
+        {#if type}
+          <span class="type-column">
+            <span class="type-badge" style:--type-color={typeColor(type)}>
+              <Icon svg={type.icon} class="size-5" />
             </span>
-          {/if}
-        {/each}
-      </button>
-    {/if}
+            <AnimatedCount
+              class="type-count"
+              data-type={code}
+              hidden={!withCounts}
+              value={counts?.[code]}
+              format={(count) => shortCount.format(count)}
+              bind:shown={shownCounts[code]}
+            />
+          </span>
+        {/if}
+      {/each}
+    </button>
+  {/if}
 
-    {#each patterns as { pattern, value } (pattern.name)}
-      <!-- The pattern as typed, cut short with an ellipsis where it is long. -->
-      <button
-        type="button"
-        class="summary pattern"
-        aria-label="{pattern.label}: {value}"
-        title="{pattern.label}: {value}"
-        onclick={() => onopen(`input[data-pattern="${pattern.name}"]`)}
-      >
-        <Icon svg={pattern.icon} class="size-5" />
-        <span>{value}</span>
-      </button>
-    {/each}
+  {#each patterns as { pattern, value } (pattern.name)}
+    <!-- The pattern as typed, cut short with an ellipsis where it is long. -->
+    <button
+      type="button"
+      class="summary pattern"
+      aria-label="{pattern.label}: {value}"
+      title="{pattern.label}: {value}"
+      onclick={() => onopen(`input[data-pattern="${pattern.name}"]`)}
+    >
+      <Icon svg={pattern.icon} class="size-5" />
+      <span>{value}</span>
+    </button>
+  {/each}
 
-    {#each bounded as { range, bounds } (range.name)}
-      {@const text = describeBounds(range, bounds)}
-      <!-- An icon with the numbers: "⏱ over 1 h". -->
-      <button
-        type="button"
-        class="summary range"
-        aria-label="{range.label}: {text}"
-        title="{range.label}: {text}"
-        onclick={() => onopen(`[data-range="${range.name}"] input`)}
-      >
-        <Icon svg={range.icon} class="size-5" />
-        {text}
-      </button>
-    {/each}
-  </div>
-{/if}
+  {#each bounded as { range, bounds } (range.name)}
+    {@const text = describeBounds(range, bounds)}
+    <!-- An icon with the numbers: "⏱ over 1 h". -->
+    <button
+      type="button"
+      class="summary range"
+      aria-label="{range.label}: {text}"
+      title="{range.label}: {text}"
+      onclick={() => onopen(`[data-range="${range.name}"] input`)}
+    >
+      <Icon svg={range.icon} class="size-5" />
+      {text}
+    </button>
+  {/each}
+</div>
 
 <style>
   .summary-row {
