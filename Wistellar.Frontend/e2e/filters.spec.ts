@@ -73,7 +73,7 @@ test.describe("filters pane", () => {
     await filtersButton(page).click();
     await expect(filtersPane(page)).toBeVisible();
     await expect(filtersButton(page)).toHaveAttribute("aria-expanded", "true");
-    await expect(filtersPane(page).getByRole("button", { name: "WiFi", exact: true }), "first control").toBeFocused();
+    await expect(nameField(page), "the Name field").toBeFocused();
     await expect(filterBox(page), "the whole query, at the bottom").toHaveValue(defaultFilter);
     for (const label of ["Seen across", "Seen over", "Locations"]) {
       await expect(summary(page, label), label).toHaveText("Any");

@@ -40,8 +40,8 @@
     typesLimited(filter) || limitedPatterns(filter).length > 0 || boundedRanges(filter, new Date()).length > 0,
   );
 
-  /** Opens the pane with the focus on a control in it: the first one, or the one `selector` finds. */
-  export async function show(selector = "button, input") {
+  /** Opens the pane with the focus on a control in it: the Name field, or the one `selector` finds. */
+  export async function show(selector = 'input[data-pattern="ssid"]') {
     open = true;
     await tick();
     pane?.querySelector<HTMLElement>(selector)?.focus();
